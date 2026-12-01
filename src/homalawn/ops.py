@@ -510,6 +510,12 @@ def phone_select(s: Session, name: str) -> Result:
 NO_QUEUE = "Nothing to reserve: commands typed by you are never queued."
 
 
+def busy_message(phone: str, held: dict) -> str:
+    """The service's phone_busy sentence, from a claim answer that was not held."""
+    at = time.strftime("%H:%M", time.localtime(held.get("since") or 0))
+    return f"{phone} is in use by {held.get('holder')} (since {at}). phone_claim waits for it."
+
+
 def phone_claim(s: Session, wait_s: float = 300, poll_s: float = 3, sleep: Callable[[float], None] = time.sleep) -> Result:
     """Reserve the phone for this session, waiting in its line up to `wait_s`."""
     c = s.caller

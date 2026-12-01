@@ -6,7 +6,6 @@ import threading
 
 import pytest
 
-from homalawn import queueclient
 from homalawn.queueclient import QueueClient, QueueDown, QueueError
 
 
@@ -103,5 +102,4 @@ def test_a_silent_service_times_out_as_queue_down(server):
 
 def test_the_default_path_is_the_service_socket(monkeypatch, tmp_path):
     monkeypatch.setenv("HOMALAWN_SOCKET", str(tmp_path / "x.sock"))
-    assert QueueClient().path == tmp_path / "x.sock" or str(QueueClient().path) == str(tmp_path / "x.sock")
-    assert queueclient.QueueDown.__name__ == "QueueDown"
+    assert QueueClient().path == tmp_path / "x.sock"

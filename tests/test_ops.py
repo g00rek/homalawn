@@ -386,13 +386,17 @@ def test_caller_on_held_phone_fails_phone_busy_naming_holder():
 
 
 def test_adb_fallback_is_gated_on_same_device_id(paired, monkeypatch):
+    """The automatic fallback: the link does not answer, so the session falls back to adb; the touch key
+    is the adb phone's device id, the same one the link would have used."""
     from homalawn.link import identity
     from homalawn.link.identity import Peer
     identity.save_peer(Peer(fp=paired.fp, name="Pixel", hosts=[paired.addr], device_id="same-id"))
-    monkeypatch.setattr(ops, "AdbTransport", lambda serial: FakeT("same-id"))
     q = FakeQueue()
-    ops.Session(via="link", caller=ME, queue=q).transport()
-    ops.Session(via="adb", serial="emu-2", caller=ME, queue=q).transport()
+    ops.Session(caller=ME, queue=q).transport()   # the link answers
+    monkeypatch.setattr(ops, "_link_to", lambda peers, only_hosts=None: (None, "Pixel does not answer"))
+    monkeypatch.setattr(ops, "AdbTransport", lambda serial: FakeT("same-id"))
+    s = ops.Session(caller=ME, queue=q, notify=lambda m: None)
+    assert s.transport().name == "link" and s._t.label == "Pixel"   # FakeT stands in for adb
     assert [c[1] for c in q.calls] == ["same-id", "same-id"]
 
 

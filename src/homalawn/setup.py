@@ -27,7 +27,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from . import adbpair, appid, ops, update
+from . import adbpair, agentid, appid, ops, update
 from .adb import AdbError, AdbTransport, subprocess_runner
 from .link import identity, pairing
 from .link.wire import PORT, fmt_host
@@ -77,6 +77,51 @@ OLD_APP = ("{phone} runs the old Homa Lawn app ({old}), which is no longer suppo
            "then run setup again to install the new app ({new}). Its home screen and settings are not carried over.")
 NOTIFY_OFF = ("The phone cannot show the pairing request because notifications for Homa Lawn are off: on the phone, "
               "Homa Lawn's settings › Permissions › Notifications, allow them, then run setup again. " + SETTINGS_WAY)
+
+
+class Reservation:
+    """Setup run by an agent session reserves the phone in the service's queue, like any other agent
+    action, but never waits: when another session holds the phone, setup stops before changing anything.
+    No caller (a person at the keyboard), no service, or no device id: setup goes on without the queue."""
+
+    def __init__(self, caller, queue=None):
+        self.caller = caller
+        self.queue = queue
+        self.key: str | None = None
+
+    def claim(self, key: str | None, phone: str) -> None:
+        if self.caller is None or not key or self.key is not None:
+            return
+        from .queueclient import QueueClient, QueueDown, QueueError
+        if self.queue is None:
+            self.queue = QueueClient()
+        c = self.caller
+        try:   # touch tells the cases apart: {} = this session already held it, claimed = taken now
+            r = self.queue.touch(key, c.session, c.name, phone, c.pid)
+        except QueueDown:
+            return
+        except QueueError as e:
+            raise SetupError(str(e))
+        if not r.get("claimed"):
+            return   # already this session's own (phone_claim before setup): neither claimed nor released here
+        self.key = key
+
+    def release(self) -> None:
+        if self.key is None:
+            return
+        from .queueclient import QueueDown, QueueError
+        try:
+            self.queue.release(self.key, self.caller.session)
+        except (QueueDown, QueueError):
+            pass
+        self.key = None
+
+
+def _device_key(t) -> str | None:
+    try:
+        return getattr(t, "device_id", lambda: None)()
+    except AdbError:
+        return None
 
 
 class SetupError(Exception):
@@ -631,10 +676,17 @@ def _pick_peer(name: str | None, *, forced: bool):
 
 
 def _link_sequence(say, peer, link, apk, apk_dir, link_to_peer, pictures, sleep, *, forced: bool = False,
-                   switch_screen: bool = True) -> None:
+                   switch_screen: bool = True, reserve: Reservation | None = None) -> None:
     """A set-up phone reached over the link only: update over the link, then check each step over
     the link and name what the person switches on, instead of stopping; then the proof run."""
     from .transport import ProviderError, TransportError
+    if reserve is not None:
+        try:
+            reserve.claim(peer.device_id or _device_key(link), peer.name)
+        except SetupError:
+            if hasattr(link, "close"):
+                link.close()
+            raise
     # forced (`--via link`): adb was not asked, so whether the phone is on it is not known
     say(f"Phone: {peer.name} (over the Homa Lawn link, as asked)." if forced
         else f"Phone: {peer.name} (over the Homa Lawn link; not connected over adb).")
@@ -694,8 +746,9 @@ def run(say: Callable[[str], None], *, serial: str | None = None, apk: Path | No
         connect_link=_connect_link, link_port: int = PORT, pictures: Path | None = None,
         sleep: Callable[[float], None] = time.sleep, reachable: Callable[[str, int], bool] = _reachable,
         via: str | None = None, phone_name: str | None = None, link_to_peer=_link_to_peer,
-        screen_control: bool = True) -> None:
-    """`debug_forward` (hidden, for the emulator): reach the link through `adb forward` on this
+        screen_control: bool = True, caller="env", queue=None) -> None:
+    """`caller`/`queue`: an agent session (by default from the environment) reserves the phone in the
+    service's queue for the run, without waiting (see Reservation). `debug_forward` (hidden, for the emulator): reach the link through `adb forward` on this
     computer's loopback, with the debug build's local-pairing hook on while pairing.
     `new`: pair a never-seen phone by QR even when others are on adb. `interactive` (default: stdin
     is a terminal): whether the typed fallback may ask questions. `via="link"`: a set-up phone over
@@ -707,6 +760,7 @@ def run(say: Callable[[str], None], *, serial: str | None = None, apk: Path | No
     if ask is None:
         ask = lambda q: input(q + ": ")
     pictures = pictures or Path.home() / "Pictures"
+    reserve = Reservation(agentid.caller(mcp=False) if caller == "env" else caller, queue)
     try:
         if apk is not None and not apk.is_file():
             raise SetupError(f"{apk} is not a file.")
@@ -721,7 +775,7 @@ def run(say: Callable[[str], None], *, serial: str | None = None, apk: Path | No
                                  "this computer with Homa Lawn running (on Android 17 also allow Local network: "
                                  f"{LOCAL_NETWORK_WAY}) or connect it over adb, then run setup again.")
             _link_sequence(say, peer, link, apk, apk_dir, link_to_peer, pictures, sleep, forced=True,
-                           switch_screen=screen_control)
+                           switch_screen=screen_control, reserve=reserve)
             return
         if via is None and not (new or serial or debug_forward) and identity.load_peers() \
                 and not _phones(run, _devices(run)):
@@ -729,20 +783,24 @@ def run(say: Callable[[str], None], *, serial: str | None = None, apk: Path | No
             link = link_to_peer(peer) if peer is not None else None
             if link is not None:
                 _link_sequence(say, peer, link, apk, apk_dir, link_to_peer, pictures, sleep,
-                               switch_screen=screen_control)
+                               switch_screen=screen_control, reserve=reserve)
                 return
         _sequence(say, serial, apk, apk_dir, ask, debug_forward, run, runner, pair, pair_qr, connect_link,
-                  link_port, pictures, sleep, reachable, new, interactive, screen_control)
+                  link_port, pictures, sleep, reachable, new, interactive, screen_control, reserve)
     except AdbError as e:
         raise SetupError(f"adb failed: {e}. Check the phone is still connected (adb devices), then run setup again.")
+    finally:
+        reserve.release()
 
 
 def _sequence(say, serial, apk, apk_dir, ask, debug_forward, run, runner, pair, pair_qr, connect_link, link_port,
-              pictures, sleep, reachable, new, interactive, switch_screen=True) -> None:
+              pictures, sleep, reachable, new, interactive, switch_screen=True, reserve=None) -> None:
     if new and serial:
         raise SetupError("--new connects a phone that is not on adb yet; leave out --serial with it.")
     phone = find_phone(say, serial, run=run, pair_qr=pair_qr, ask=ask, new=new, interactive=interactive)
     t = AdbTransport(phone, runner)
+    if reserve is not None:
+        reserve.claim(_device_key(t), t.label)
 
     def link_for():
         """THIS phone over the link: the one paired phone known at this phone's address (the

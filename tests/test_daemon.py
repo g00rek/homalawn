@@ -2981,3 +2981,23 @@ def test_peer_pid_is_the_socket_peer(tmp_path):
         finally:
             await svc.stop()
     run(go())
+
+
+def test_queue_client_against_the_real_service_socket(tmp_path):
+    """The sync client speaks the service's real parameter names: claim, touch, release, status."""
+    from homalawn.queueclient import QueueClient, QueueError
+
+    async def body(svc, c):
+        qc = QueueClient(svc.socket_path)
+        call = asyncio.to_thread
+        assert await call(qc.claim, DID, "s1", "one", "A", os.getpid()) == {"held": True}
+        assert await call(qc.touch, DID, "s1", "one", "A", os.getpid()) == {}
+        other = await call(qc.claim, DID, "s2", "two", "A", os.getpid())
+        assert other["held"] is False and other["holder"] == "one"
+        with pytest.raises(QueueError) as e:
+            await call(qc.touch, DID, "s3", "three", "A", os.getpid())
+        assert e.value.code == "not_holder" and "is in use by one" in str(e.value)
+        st = await call(qc.status)
+        assert st["phones"][0]["holder"]["name"] == "one" and st["phones"][0]["waiting"][0]["name"] == "two"
+        await call(qc.release, DID, "s1")
+    qrun(tmp_path, body)

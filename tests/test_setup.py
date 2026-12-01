@@ -1106,3 +1106,124 @@ def test_the_check_waits_while_the_accepted_pairing_screen_is_still_closing(tmp_
         mp.undo()
     assert calls["shot"] == 3
     assert any(l.startswith("Checked over the link") for l in said)
+
+
+# -- the phone queue: an agent's setup reserves the phone, never waits ------------------------------
+from homalawn import agentid  # noqa: E402
+from homalawn.queueclient import QueueDown, QueueError  # noqa: E402
+
+AGENT = agentid.Caller(session="s-agent", name="setup-tab", pid=5)
+
+
+class SetupQueue:
+    """`state`: "free" (touch claims), "mine" (this session already holds it), "other" (held by another)."""
+
+    def __init__(self, state="free", down=False):
+        self.state, self.down, self.calls = state, down, []
+
+    def touch(self, key, session, name=None, phone_name=None, pid=None):
+        self.calls.append(("touch", key, session, name, phone_name, pid))
+        if self.down:
+            raise QueueDown("x")
+        if self.state == "other":
+            raise QueueError("not_holder", "S23 is in use by other-tab (since 10:00). phone_claim waits for it.")
+        return {"claimed": True} if self.state == "free" else {}
+
+    def release(self, key, session):
+        self.calls.append(("release", key, session))
+        return {}
+
+
+def _setup_with(fake, apk_path, tmp_path, queue, caller):
+    out = []
+    setup.run(out.append, apk=apk_path, apk_dir=apk_path.parent, run=fake.run, runner=fake.runner,
+              pair=lambda *a, **k: pytest.fail("paired"), connect_link=lambda peers, addr: FakeLink() if peers else None,
+              pair_qr=lambda say, run: pytest.fail("QR"), ask=lambda q: pytest.fail(q), pictures=tmp_path / "pics",
+              sleep=lambda s: None, reachable=lambda h, p: True, interactive=True, caller=caller, queue=queue)
+    return out
+
+
+def _agent_phone():
+    fake = _paired_set_up_phone()
+    fake.settings["android_id"] = "abc123"
+    return fake
+
+
+def test_agent_setup_on_a_held_phone_stops_with_phone_busy_before_any_change(tmp_path, apk, proof):
+    fake = _agent_phone()
+    q = SetupQueue("other")
+    with pytest.raises(setup.SetupError, match=r"is in use by other-tab \(since 10:00\). phone_claim waits"):
+        _setup_with(fake, apk, tmp_path, q, AGENT)
+    assert fake.installed == b"old build" and _adb_installs(fake) == [] and fake.granted == []
+    assert [c[0] for c in q.calls] == ["touch"]
+
+
+def test_agent_setup_on_a_free_phone_claims_and_releases(tmp_path, apk, proof):
+    from homalawn.agentid import device_id_of_android_id
+    fake = _agent_phone()
+    q = SetupQueue()
+    _setup_with(fake, apk, tmp_path, q, AGENT)
+    key = device_id_of_android_id("abc123")
+    assert q.calls[0] == ("touch", key, "s-agent", "setup-tab", S23, 5)
+    assert q.calls[-1] == ("release", key, "s-agent")
+
+
+def test_agent_setup_releases_when_it_fails(tmp_path, apk, proof):
+    fake = _agent_phone()
+    fake.install_out = "Failure [INSTALL_FAILED]"
+    q = SetupQueue()
+    with pytest.raises(setup.SetupError):
+        _setup_with(fake, apk, tmp_path, q, AGENT)
+    assert q.calls[-1][0] == "release"
+
+
+def test_setup_without_a_caller_never_touches_the_queue(tmp_path, apk, proof):
+    fake = _agent_phone()
+    q = SetupQueue("other")
+    _setup_with(fake, apk, tmp_path, q, None)
+    assert q.calls == []
+
+
+def test_agent_setup_proceeds_when_the_service_is_down(tmp_path, apk, proof):
+    fake = _agent_phone()
+    q = SetupQueue(down=True)
+    out = _setup_with(fake, apk, tmp_path, q, AGENT)
+    assert fake.installed == b"new build" and out
+    assert [c[0] for c in q.calls] == ["touch"]
+
+
+def test_agent_setup_proceeds_when_the_device_id_is_unreadable(tmp_path, apk, proof):
+    fake = _paired_set_up_phone()   # android_id reads "null": no device id
+    q = SetupQueue("other")
+    _setup_with(fake, apk, tmp_path, q, AGENT)
+    assert q.calls == [] and fake.installed == b"new build"
+
+
+def test_agent_link_only_setup_claims_by_the_peers_device_id(tmp_path, apk, proof):
+    identity.save_peer(Peer(fp="f" * 64, name="Pixel", hosts=["192.168.1.50:47100"], device_id="peer-dev"))
+    fake = FakeAdb(devices={})
+    q = SetupQueue()
+    out = []
+    (tmp_path / "empty").mkdir()
+    setup.run(out.append, apk=None, apk_dir=tmp_path / "empty", run=fake.run, runner=fake.runner, via="link",
+              link_to_peer=lambda peer: FakeLink(), pictures=tmp_path / "pics", sleep=lambda s: None,
+              interactive=False, caller=AGENT, queue=q)
+    assert q.calls[0][:3] == ("touch", "peer-dev", "s-agent") and q.calls[-1][0] == "release"
+
+
+def test_agent_link_only_setup_on_a_held_phone_closes_the_link_and_stops(tmp_path, apk, proof):
+    identity.save_peer(Peer(fp="f" * 64, name="Pixel", hosts=["192.168.1.50:47100"], device_id="peer-dev"))
+    link = FakeLink()
+    with pytest.raises(setup.SetupError, match="is in use by other-tab"):
+        setup.run([].append, apk=None, apk_dir=apk.parent, run=FakeAdb(devices={}).run, via="link",
+                  link_to_peer=lambda peer: link, pictures=tmp_path / "pics", sleep=lambda s: None,
+                  interactive=False, caller=AGENT, queue=SetupQueue("other"))
+    assert link.closed and link.calls == []
+
+
+def test_setup_leaves_a_claim_the_session_already_held(tmp_path, apk, proof):
+    fake = _agent_phone()
+    q = SetupQueue("mine")
+    _setup_with(fake, apk, tmp_path, q, AGENT)
+    assert fake.installed == b"new build"
+    assert [c[0] for c in q.calls] == ["touch"]   # no release

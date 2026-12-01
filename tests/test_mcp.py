@@ -563,8 +563,9 @@ def test_one_paired_phone_is_selected_by_itself(paired):
 
 
 def test_serve_builds_its_session_with_an_mcp_caller(monkeypatch):
-    from homalawn import mcp_server
+    from homalawn import mcp_server, snapshots
     seen = {}
+    monkeypatch.setattr(snapshots, "ORIGIN", snapshots.ORIGIN)   # serve() sets it; put it back after
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "abc")
     monkeypatch.setattr(mcp_server, "build_server", lambda s: seen.setdefault("s", s) and type("S", (), {"run": lambda *a: None})())
     mcp_server.serve(None, None, None)
