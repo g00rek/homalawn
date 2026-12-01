@@ -106,6 +106,10 @@ class LinkTransport:
         self.tried: list[str] = []        # every address dialled, with why it failed
         self.other_seen = False           # some address answered as another paired phone
 
+    def device_id(self) -> str | None:
+        """The phone's device id, learned on hello (None before, or from a phone older than patch 0038)."""
+        return self.peer.device_id
+
     # -- addresses ------------------------------------------------------------
     def candidates(self) -> list[str]:
         """`last_ok`, `last_lan`, `addresses`, `learned` (only when this computer has a Tailscale

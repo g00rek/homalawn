@@ -449,3 +449,29 @@ def test_apps_leave_out_the_launchers_home_entry_but_keep_its_settings_icon():
     assert apps.list_apps(Adb()) == [{"label": "app.homalawn.debug", "package": "app.homalawn.debug",
                                       "activity": "app.lawnchair.omalawn.HomaLawnSettings"}]
     assert apps.list_apps(Link()) == [icon]
+
+
+# -- device_id: the phone's line key over adb -------------------------------------------------
+def _android_id_device(out):
+    class Dev:
+        serial, calls = "emu", 0
+
+        def shell(self, *a):
+            assert a == ("settings", "get", "secure", "android_id")
+            Dev.calls += 1
+            return out
+    return Dev()
+
+
+def test_adb_device_id_from_android_id():
+    import hashlib
+    dev = _android_id_device("abc\n")
+    t = AdbTransport(device=dev)
+    want = hashlib.sha256(b"homalawn-device:abc").hexdigest()
+    assert t.device_id() == want and t.device_id() == want
+    assert dev.calls == 1  # cached
+
+
+@pytest.mark.parametrize("out", ["", "\n", "null\n"])
+def test_adb_device_id_none_without_android_id(out):
+    assert AdbTransport(device=_android_id_device(out)).device_id() is None

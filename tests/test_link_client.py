@@ -662,3 +662,9 @@ def test_a_phone_paired_before_device_id_learns_it_from_hello(phone):
     t.call("link.ping")
     t.close()
     assert identity.load_peers()[0].device_id == "d" * 64
+
+
+def test_link_device_id_is_peers():
+    p = Peer(fp="f" * 64, name="X", device_id="a" * 64)
+    assert link(p).device_id() == "a" * 64
+    assert link(Peer(fp="f" * 64, name="X")).device_id() is None

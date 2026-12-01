@@ -46,6 +46,7 @@ class Transport(Protocol):
     def nova_convert(self, backup: bytes, params: dict) -> tuple[dict, bytes]: ...  # (info, converted DB) via launcher.nova_convert
     def screenshot(self) -> bytes: ...                                       # PNG
     def shell(self, *args: str) -> str: ...                                  # raises NotSupported when not has_shell
+    def device_id(self) -> str | None: ...                                   # the phone's line key (patch 0038), None when unknown
 
 
 def need_shell(t: Transport, what: str, fix: str) -> None:

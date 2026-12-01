@@ -9,6 +9,7 @@ import time
 from typing import Any, Callable
 
 from . import appid
+from .agentid import device_id_of_android_id
 from .transport import NotSupported, ProviderError, TransportError
 
 TIMEOUT_S = 60
@@ -228,6 +229,16 @@ class AdbTransport:
         self.serial = serial if serial is not None else getattr(self.device, "serial", "?")
         self.label = self.serial
         self._home: str | None = None
+        self._device_id: str | None = None
+        self._device_id_read = False
+
+    def device_id(self) -> str | None:
+        """The phone's device id from its ANDROID_ID, read once; None when the phone gives none."""
+        if not self._device_id_read:
+            aid = self.device.shell("settings", "get", "secure", "android_id").strip()
+            self._device_id = device_id_of_android_id(aid) if aid and aid != "null" else None
+            self._device_id_read = True
+        return self._device_id
 
     # -- commands -----------------------------------------------------------
     def call(self, method: str, params: dict | None = None) -> Any:
