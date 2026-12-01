@@ -366,6 +366,14 @@ Item {
               value: page.phoneState && page.phoneState.error ? String(page.phoneState.error) : ""
               valueColor: Theme.red
             }
+            Fact {
+              visible: !!(page.phoneState && page.phoneState.queue && page.phoneState.queue.holder)
+              label: "In use"
+              value: page.phoneState && page.phoneState.queue && page.phoneState.queue.holder
+                ? String(page.phoneState.queue.holder)
+                  + (page.phoneState.queue.waiting > 0 ? " (" + page.phoneState.queue.waiting + " waiting)" : "")
+                : ""
+            }
           }
           Column {
             id: updateBox
