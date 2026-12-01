@@ -9,8 +9,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import mimetypes
+import re
 import subprocess
 import time
+import uuid
 from contextlib import contextmanager
 from pathlib import Path
 from dataclasses import dataclass, field
@@ -1162,6 +1165,43 @@ def install(s: Session, apk: str) -> Result:
     except AdbError as e:
         raise OpError(f"adb could not install {path.name} on {t.label}: {e}")
     return Result(f"Installed {path.name} on {t.label} over adb.")
+
+
+SHARE_KINDS = {"video": "video", "image": "picture"}
+
+
+def share(s: Session, path: str, package: str, text: str | None = None) -> Result:
+    """Open `package`'s share screen on the phone with a video or picture from this computer (patch
+    0039, `launcher.share`): the file is staged in Homa Lawn's private folder, which the phone puts in
+    the gallery as Homa Lawn's own entry and hands to the app. `text` goes along as the shared text."""
+    p = Path(path).expanduser()
+    if not p.is_file():
+        raise OpError(f"{path} is not a file.")
+    mime = mimetypes.guess_type(p.name)[0]
+    if not mime or mime.split("/")[0] not in SHARE_KINDS:
+        raise OpError(f"{p.name} is not a video or a picture, so it cannot be shared (Homa Lawn shares video and "
+                      "image files, known by their extension).")
+    t = s.transport()
+    ext = p.suffix.lower() if re.fullmatch(r"\.[a-z0-9]{1,10}", p.suffix.lower()) else ""
+    params = {"mime": mime, "package": package}
+    if text is not None:
+        params["text"] = text
+
+    def go():
+        staged = t.write_private(f"share-{uuid.uuid4().hex[:16]}{ext}", p.read_bytes())
+        try:
+            return t.call("launcher.share", {"path": staged, **params})
+        except ProviderError as e:
+            if e.code == "unknown_method":
+                raise OpError(f"Homa Lawn on {t.label} is too old to share files; update it (`homalawn update`).",
+                              code=e.code)
+            if e.code == "no_app":
+                raise OpError(f"{package} is not on {t.label} or does not take a shared "
+                              f"{SHARE_KINDS[mime.split('/')[0]]}, so nothing was shared.", code=e.code)
+            raise
+    out = _run(s, go)
+    return Result(f"Opened {package}'s share screen with {p.name} on {t.label}.",
+                  data={"uri": out.get("uri")} if isinstance(out, dict) else None)
 
 
 def snapshot_restore(s: Session, name: str, force: bool = False) -> Result:

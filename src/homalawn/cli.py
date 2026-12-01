@@ -745,6 +745,15 @@ def install_cmd(apk: Path = typer.Argument(..., dir_okay=False, help="APK file t
     _show(_do(ops.install, str(apk)))
 
 
+@app.command("share")
+def share_cmd(file: Path = typer.Argument(..., dir_okay=False, help="video or picture to share"),
+              app_: str = typer.Option(..., "--app", metavar="PACKAGE", help="the app to share into, e.g. "
+                                                                             "com.instagram.android"),
+              text: str | None = typer.Option(None, "--text", help="text shared along with the file")):
+    """Open an app's share screen on the phone with a video or picture from this computer."""
+    _show(_do(ops.share, str(file), app_, text=text))
+
+
 @app.command()
 def release():
     """Give the phone back when your task on it is done, so the next session can use it."""

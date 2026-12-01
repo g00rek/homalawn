@@ -367,6 +367,15 @@ def build_server(session: ops.Session) -> MCPServer:
         return run(lambda _: ops.install(session, apk))
 
     @tool(SAVE)
+    def phone_share(file: Annotated[str, Field(description="video or picture file on this computer")],
+                    package: Annotated[str, Field(description="Android package of the app to share into, "
+                                                              "e.g. com.instagram.android")],
+                    text: Annotated[str | None, Field(description="text shared along with the file "
+                                                                  "(a caption)")] = None) -> str:
+        """Open an app's share screen on the phone with a video or picture from this computer (the file is also saved to the phone's gallery). Use this instead of adb push and share intents; the person finishes the post in the app."""  # noqa: E501
+        return run(lambda _: ops.share(session, file, package, text=text))
+
+    @tool(SAVE)
     def phone_snapshot_save(name: Annotated[str | None, Field(description="name for the snapshot (default: "
                                                                           "manual-<date>-<time>)")] = None) -> str:
         """Save the phone's current home screen under a name (it shows in History), to restore later."""

@@ -561,3 +561,75 @@ def test_install_failure_carries_adbs_message(monkeypatch, tmp_path):
     monkeypatch.setattr(FakeAdbT, "install", boom)
     with pytest.raises(ops.OpError, match="INSTALL_FAILED_VERSION_DOWNGRADE"):
         ops.install(gated(FakeQueue()), str(apk))
+
+
+class FakeShareT(FakeT):
+    """A phone that stages files and answers launcher.share (or fails it with `error`)."""
+
+    def __init__(self, error=None):
+        super().__init__()
+        self.sent = []
+        self.error = error
+
+    def write_private(self, name, data):
+        self.sent.append(("write_private", name, data))
+        return f"/data/user/0/app.homalawn/files/omalawn/{name}"
+
+    def call(self, method, params=None):
+        self.sent.append(("call", method, params))
+        if self.error is not None:
+            raise self.error
+        return {"uri": "content://media/external/video/media/7"}
+
+
+def test_share_stages_then_calls_launcher_share(tmp_path):
+    clip = tmp_path / "Film 1.mp4"
+    clip.write_bytes(b"\x00\x00\x00\x18ftypmp42")
+    t, q = FakeShareT(), FakeQueue()
+    r = ops.share(gated(q, t), str(clip), "com.instagram.android", text="Hello #film")
+    (w, name, data), (c, method, params) = t.sent
+    assert w == "write_private" and data == clip.read_bytes() and name.endswith(".mp4")
+    assert c == "call" and method == "launcher.share"
+    assert params == {"path": f"/data/user/0/app.homalawn/files/omalawn/{name}", "mime": "video/mp4",
+                      "package": "com.instagram.android", "text": "Hello #film"}
+    assert r.text == "Opened com.instagram.android's share screen with Film 1.mp4 on Pixel."
+    assert r.data == {"uri": "content://media/external/video/media/7"}
+    assert q.calls and q.calls[0][0] == "touch"   # a phone action: it reserves the phone
+
+
+def test_share_sends_no_text_when_none_given(tmp_path):
+    pic = tmp_path / "cover.PNG"
+    pic.write_bytes(b"\x89PNG")
+    t = FakeShareT()
+    ops.share(gated(FakeQueue(), t), str(pic), "com.zhiliaoapp.musically")
+    params = t.sent[1][2]
+    assert params["mime"] == "image/png" and "text" not in params
+
+
+def test_share_rejects_other_types(tmp_path):
+    doc = tmp_path / "notes.txt"
+    doc.write_text("x")
+    t = FakeShareT()
+    with pytest.raises(ops.OpError, match="notes.txt"):
+        ops.share(gated(FakeQueue(), t), str(doc), "com.instagram.android")
+    assert t.sent == []
+
+
+def test_share_on_old_build_says_update(tmp_path):
+    from homalawn.transport import ProviderError
+    clip = tmp_path / "a.mp4"
+    clip.write_bytes(b"x")
+    t = FakeShareT(ProviderError("unknown method launcher.share", code="unknown_method"))
+    with pytest.raises(ops.OpError) as e:
+        ops.share(gated(FakeQueue(), t), str(clip), "com.instagram.android")
+    assert str(e.value) == "Homa Lawn on Pixel is too old to share files; update it (`homalawn update`)."
+
+
+def test_share_no_app_names_package(tmp_path):
+    from homalawn.transport import ProviderError
+    clip = tmp_path / "a.mp4"
+    clip.write_bytes(b"x")
+    t = FakeShareT(ProviderError("no_app: nothing takes it", code="no_app"))
+    with pytest.raises(ops.OpError, match="com.instagram.android") as e:
+        ops.share(gated(FakeQueue(), t), str(clip), "com.instagram.android")
+    assert e.value.code == "no_app"

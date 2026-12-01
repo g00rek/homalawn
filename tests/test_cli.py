@@ -787,3 +787,13 @@ def test_install_command_passes_the_apk(tmp_path, monkeypatch):
     monkeypatch.setattr(ops, "install", lambda s, a: seen.append(a) or ops.Result("Installed a.apk on Pixel over adb."))
     res = CliRunner().invoke(cli.app, ["install", str(apk)])
     assert res.exit_code == 0 and seen == [str(apk)] and "Installed a.apk" in res.output
+
+
+def test_share_command_passes_file_app_and_text(tmp_path, monkeypatch):
+    seen = []
+    clip = tmp_path / "a.mp4"
+    clip.write_bytes(b"x")
+    monkeypatch.setattr(ops, "share", lambda s, f, p, text=None: seen.append((f, p, text))
+                        or ops.Result("Opened com.x's share screen with a.mp4 on Pixel."))
+    res = CliRunner().invoke(cli.app, ["share", str(clip), "--app", "com.x", "--text", "hi"])
+    assert res.exit_code == 0 and seen == [(str(clip), "com.x", "hi")] and "Opened com.x" in res.output
