@@ -70,11 +70,11 @@ class PhoneQueue:
             self._lines[key] = (Entry(session, name, pid, self._wall(), now), waiting)
             return {"held": True}
         if holder.session == session:
-            holder.last = now
+            holder.last, holder.pid, holder.name = now, pid, name
             return {"held": True}
         for i, w in enumerate(waiting):
             if w.session == session:
-                w.last = now
+                w.last, w.pid, w.name = now, pid, name
                 break
         else:
             waiting.append(Entry(session, name, pid, self._wall(), now))

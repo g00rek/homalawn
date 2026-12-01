@@ -1,3 +1,5 @@
+import os
+
 import pytest
 
 from homalawn.phonequeue import NotHolder, PhoneQueue, pid_alive
@@ -125,7 +127,37 @@ def test_holder_claiming_again_stays_held():
 
 
 def test_pid_alive():
-    import os
-
     assert pid_alive(os.getpid())
     assert not pid_alive(2**22 + 12345)
+
+
+def test_repeat_claim_refreshes_pid_and_name():
+    q, _ = make()
+    q.claim(KEY, "a", "A", 1)
+    q.claim(KEY, "b", "B", 2)
+    q.claim(KEY, "a", "A2", 11)
+    q.claim(KEY, "b", "B2", 22)
+    st = q.status()[KEY]
+    assert (st["holder"]["name"], st["holder"]["pid"]) == ("A2", 11)
+    assert (st["waiting"][0]["name"], st["waiting"][0]["pid"]) == ("B2", 22)
+
+
+def test_dead_waiter_is_dropped_on_sweep():
+    dead = set()
+    q, _ = make(alive=lambda pid: pid not in dead)
+    q.claim(KEY, "a", "A", 1)
+    q.claim(KEY, "b", "B", 2)
+    dead.add(2)
+    assert q.sweep() == [KEY]
+    st = q.status()[KEY]
+    assert st["holder"]["name"] == "A" and st["waiting"] == []
+
+
+def test_holder_dies_with_no_waiters_leaves_line_free():
+    dead = set()
+    q, _ = make(alive=lambda pid: pid not in dead)
+    q.claim(KEY, "a", "A", 1)
+    dead.add(1)
+    assert q.sweep() == [KEY]
+    assert q.status()[KEY]["holder"] is None
+    assert q.claim(KEY, "b", "B", 2) == {"held": True}

@@ -2826,3 +2826,158 @@ def test_sentence_drops_errno_class_names_and_prefixes():
         "Cannot read x (Permission denied)."
     assert daemon.sentence("Error in layout") == "Error in layout."
     assert daemon.plain_error(ValueError()) == daemon.INTERNAL
+
+
+# -- phone queue ------------------------------------------------------------------------------
+from homalawn.phonequeue import PhoneQueue  # noqa: E402
+
+DID = "d" * 64
+
+
+def qmake(tmp_path, **kw):
+    peers = lambda: {fp_of("A"): {"name": "A", "device": "link:a", "device_id": DID}}  # noqa: E731
+    return make(tmp_path, peers=peers, **kw)
+
+
+def qrun(tmp_path, body, **kw):
+    svc, _, _ = qmake(tmp_path, **kw)
+
+    async def go():
+        await svc.start()
+        try:
+            await body(svc, await connect(svc))
+        finally:
+            await svc.stop()
+    run(go())
+
+
+def test_queue_claim_touch_release_over_socket(tmp_path):
+    async def body(svc, c):
+        r = await c.call("queue.claim", key=DID, session="s1", name="one", phone_name="A", pid=os.getpid())
+        assert r["result"] == {"held": True}
+        assert (await c.call("queue.touch", key=DID, session="s1", pid=os.getpid()))["result"] == {}
+        st = (await c.call("queue.status"))["result"]["phones"]
+        assert st[0]["key"] == DID and st[0]["phone"] == "A" and st[0]["holder"]["name"] == "one"
+        assert st[0]["waiting"] == []
+        assert (await c.call("queue.release", key=DID, session="s1"))["result"] == {}
+        assert (await c.call("queue.status"))["result"]["phones"][0]["holder"] is None
+    qrun(tmp_path, body)
+
+
+def test_two_claims_same_tick_one_holds_one_waits(tmp_path):
+    async def body(svc, c):
+        a = await c.send("queue.claim", key=DID, session="s1", name="one", phone_name="A", pid=os.getpid())
+        b = await c.send("queue.claim", key=DID, session="s2", name="two", phone_name="A", pid=os.getpid())
+        ra, rb = (await c.reply(a))["result"], (await c.reply(b))["result"]
+        assert ra["held"] is True
+        assert rb["held"] is False and rb["holder"] == "one" and rb["place"] == 1
+    qrun(tmp_path, body)
+
+
+def test_touch_on_free_phone_claims_it(tmp_path):
+    async def body(svc, c):
+        r = await c.call("queue.touch", key=DID, session="s1", name="one", phone_name="A", pid=os.getpid())
+        assert r["result"] == {"claimed": True}
+        st = (await c.call("queue.status"))["result"]["phones"][0]
+        assert st["holder"]["name"] == "one"
+    qrun(tmp_path, body)
+
+
+def test_touch_by_other_session_fails_not_holder_with_name_and_time(tmp_path):
+    import time
+    async def body(svc, c):
+        await c.call("queue.claim", key=DID, session="s1", name="one", phone_name="A", pid=os.getpid())
+        r = await c.call("queue.touch", key=DID, session="s2", name="two", phone_name="A", pid=os.getpid())
+        hhmm = time.strftime("%H:%M")
+        assert r["error"]["code"] == "not_holder"
+        assert r["error"]["message"].startswith("A is in use by one (since ")
+        assert r["error"]["message"].endswith("). phone_claim waits for it.")
+        assert hhmm[:2] in r["error"]["message"]
+    qrun(tmp_path, body)
+
+
+def test_sweep_promotes_when_holder_pid_dies(tmp_path):
+    dead = set()
+    q = PhoneQueue(alive=lambda pid: pid not in dead)
+
+    async def body(svc, c):
+        await c.call("queue.claim", key=DID, session="s1", name="one", phone_name="A", pid=111)
+        await c.call("queue.claim", key=DID, session="s2", name="two", phone_name="A", pid=222)
+        dead.add(111)
+        await c.call("subscribe")
+        await c.event(lambda st: True)
+        st = await c.event(lambda st: phone(st, "A")["queue"]["holder"] == "two")
+        assert phone(st, "A")["queue"] == {"holder": "two", "waiting": 0}
+    qrun(tmp_path, body, queue=q, queue_sweep_interval=0.05)
+
+
+def test_restart_starts_free(tmp_path):
+    async def body(svc, c):
+        await c.call("queue.claim", key=DID, session="s1", name="one", phone_name="A", pid=os.getpid())
+    qrun(tmp_path, body)
+
+    async def body2(svc, c):
+        assert (await c.call("queue.status"))["result"] == {"phones": []}
+    qrun(tmp_path, body2)
+
+
+def test_state_event_carries_queue(tmp_path):
+    async def body(svc, c):
+        assert (await c.call("phones"))["result"][0]["queue"] == {"holder": None, "waiting": 0}
+        await c.call("queue.claim", key=DID, session="s1", name="one", phone_name="A", pid=os.getpid())
+        await c.call("queue.claim", key=DID, session="s2", name="two", phone_name="A", pid=os.getpid())
+        got = (await c.call("phones"))["result"][0]
+        assert got["queue"] == {"holder": "one", "waiting": 1}
+    qrun(tmp_path, body)
+
+
+def test_state_pushed_when_queue_changes(tmp_path):
+    async def body(svc, c):
+        await c.call("subscribe")
+        await c.event(lambda st: True)
+        await c.call("queue.claim", key=DID, session="s1", name="one", phone_name="A", pid=os.getpid())
+        st = await c.event(lambda st: phone(st, "A")["queue"]["holder"] == "one")
+        assert st
+    qrun(tmp_path, body)
+
+
+def test_unmatched_line_shows_with_first_phone_name(tmp_path):
+    async def body(svc, c):
+        await c.call("queue.claim", key="zzz", session="s1", name="one", phone_name="Gone", pid=os.getpid())
+        st = (await c.call("queue.status"))["result"]["phones"]
+        assert st[0]["key"] == "zzz" and st[0]["phone"] == "Gone"
+    qrun(tmp_path, body)
+
+
+def test_session_pid_walks_to_claude_ancestor():
+    procs = {
+        100: ("bash", 90), 90: ("node", 80), 80: ("claude", 70), 70: ("zsh", 1),
+        200: ("bash", 1),
+    }
+
+    def proc(pid):
+        return procs[pid]
+
+    assert daemon.session_pid(100, proc=proc) == 80
+    assert daemon.session_pid(200, proc=proc) == 200          # no claude: the peer itself
+    assert daemon.session_pid(100, pid=555, proc=proc) == 555  # HOMALAWN_SESSION_PID wins
+
+
+def test_peer_pid_is_the_socket_peer(tmp_path):
+    svc, _, _ = make(tmp_path)
+
+    async def go():
+        await svc.start()
+        try:
+            seen = []
+            orig = daemon.peer_pid
+            daemon.peer_pid = lambda s: seen.append(orig(s)) or orig(s)
+            try:
+                c = await connect(svc)
+                await c.call("queue.claim", key="k", session="s", name="n", phone_name="p")
+            finally:
+                daemon.peer_pid = orig
+            assert seen == [os.getpid()]
+        finally:
+            await svc.stop()
+    run(go())

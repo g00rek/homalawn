@@ -54,6 +54,7 @@ import socket
 import struct
 import tempfile
 import threading
+import time as time_mod
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
@@ -61,6 +62,7 @@ from typing import Any, Callable
 from . import appid, env, gradients, icons, look as look_mod, lookconf, phonekeys, phonewall, snapshots as snapshots_mod
 from .link import addresses
 from .link.client import LinkDown
+from .phonequeue import NotHolder, PhoneQueue
 
 log = logging.getLogger("homalawn.daemon")
 
@@ -153,6 +155,37 @@ def peer_uid(sock: socket.socket) -> int:
     return struct.unpack("3i", creds)[1]
 
 
+def peer_pid(sock: socket.socket) -> int:
+    creds = sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+    return struct.unpack("3i", creds)[0]
+
+
+def _read_proc(pid: int) -> tuple[str, int]:
+    """(comm, parent pid) of a process from /proc; raises OSError/ValueError when it is gone."""
+    base = Path("/proc") / str(pid)
+    comm = (base / "comm").read_text().strip()
+    stat = (base / "stat").read_text()
+    return comm, int(stat[stat.rindex(")") + 2:].split()[1])
+
+
+def session_pid(peer: int, pid: int | None = None, proc: Callable[[int], tuple[str, int]] = _read_proc) -> int:
+    """The process whose life ends a session's claim: the caller's HOMALAWN_SESSION_PID when it
+    sent one, else the nearest `claude` ancestor of the connecting process, else that process."""
+    if pid:
+        return pid
+    cur, seen = peer, set()
+    while cur > 1 and cur not in seen:
+        seen.add(cur)
+        try:
+            comm, parent = proc(cur)
+        except (OSError, ValueError, KeyError, IndexError):
+            break
+        if comm == "claude":
+            return cur
+        cur = parent
+    return peer
+
+
 def applied_path() -> Path:
     """Where the service remembers what it last applied to each phone (for catching up)."""
     return env.state_dir() / "applied.json"
@@ -161,7 +194,8 @@ def applied_path() -> Path:
 def _default_peers() -> dict[str, dict]:
     """Paired phones: fingerprint -> {name, device (as snapshots record it)}."""
     from .link import identity
-    return {p.fp: {"name": p.name, "device": f"link:{p.fp}"} for p in identity.load_peers()}
+    return {p.fp: {"name": p.name, "device": f"link:{p.fp}", "device_id": p.device_id}
+            for p in identity.load_peers()}
 
 
 def _default_peer_info(fp: str) -> dict:
@@ -208,6 +242,7 @@ class Phone:
     error_code: str | None = None  # the window treats this code specially (not_paired, old_app)
     wake: asyncio.Event = field(default_factory=asyncio.Event)   # check the connection now
     device: str | None = None                                    # snapshot device key
+    device_id: str | None = None                                 # the phone's stable id (its queue's key)
     task: asyncio.Task | None = None                             # its connection watcher
     seen: dict | None = None     # Omarchy's {theme, background} when its look was last applied
     waiting: str | None = None   # why a pending look is held back: RELOAD, else None
@@ -274,7 +309,9 @@ class Service:
                  own_fp: Callable[[], str] | None = None,
                  latest: Callable[[str | None, str | None], dict | None] | None = None,
                  serve_apk: Callable[[], tuple] | None = None, serve_hosts: Callable[[], list] | None = None,
-                 serve_port: int | None = None, serve_seconds: float | None = None):
+                 serve_port: int | None = None, serve_seconds: float | None = None,
+                 queue: PhoneQueue | None = None, queue_sweep_interval: float = 5.0,
+                 proc: Callable[[int], tuple[str, int]] = _read_proc):
         if ops is None:
             from . import ops as ops_mod
             ops = ops_mod
@@ -332,6 +369,10 @@ class Service:
         self._serve_seconds = _download_seconds() if serve_seconds is None else serve_seconds
         self._serving: dict | None = None          # app.serve: {server, thread, reply}
         self._serve_lock = asyncio.Lock()
+        self.queue = queue or PhoneQueue()
+        self._queue_sweep_interval = queue_sweep_interval
+        self._proc = proc
+        self._queue_names: dict[str, str] = {}      # queue key -> phone name sent in its first claim
 
     # -- lifecycle ---------------------------------------------------------------------------
     async def start(self) -> None:
@@ -360,6 +401,7 @@ class Service:
         self._spawn(self._net_loop())
         self._spawn(self._follow())
         self._spawn(self._agents_loop())
+        self._spawn(self._queue_loop())
 
     async def _listen(self) -> None:
         p = self.socket_path
@@ -468,7 +510,14 @@ class Service:
                 "look": self.look_of(ph.fp).to_dict(), "applied": ph.applied,
                 "pending": ph.pending, "waiting": ph.waiting, "error": ph.error,
                 "error_code": ph.error_code, "look_source": ph.look_source, "kept": ph.kept,
-                "permissions": ph.permissions, "app_latest": ph.app_latest}
+                "permissions": ph.permissions, "app_latest": ph.app_latest,
+                "queue": self._queue_of(ph)}
+
+    def _queue_of(self, ph: Phone) -> dict:
+        line = self.queue.status().get(ph.device_id or ph.fp)
+        if not line:
+            return {"holder": None, "waiting": 0}
+        return {"holder": line["holder"]["name"] if line["holder"] else None, "waiting": len(line["waiting"])}
 
     def state(self) -> dict:
         return {"phones": [self._phone_state(p) for p in self.phones.values()],
@@ -539,6 +588,7 @@ class Service:
                 if ph.name != peer["name"]:
                     ph.name, changed = peer["name"], True
                 ph.device = peer["device"]
+                ph.device_id = peer.get("device_id")
                 continue
             try:
                 session = self._session_factory(fp, peer["name"])
@@ -547,7 +597,7 @@ class Service:
                 continue
             rec = dict(self._applied.get(fp) or {}) or None
             seen = rec.pop("seen", None) if rec else None
-            ph = Phone(fp, peer["name"], session, device=peer["device"], applied=rec,
+            ph = Phone(fp, peer["name"], session, device=peer["device"], device_id=peer.get("device_id"), applied=rec,
                        seen=seen if isinstance(seen, dict) else None)
             self.phones[fp] = ph
             ph.task = self._spawn(self._watch(ph))
@@ -1643,6 +1693,76 @@ class Service:
         return {"version": self._version, "socket": str(self.socket_path), "pid": os.getpid(),
                 "started": self.started}
 
+    # -- phone queues ------------------------------------------------------------------------
+    async def _queue_loop(self) -> None:
+        while True:
+            await asyncio.sleep(self._queue_sweep_interval)
+            try:
+                if self.queue.sweep():
+                    self._changed()
+            except Exception:
+                log.exception("the phone queue sweep failed")
+
+    @staticmethod
+    def _text(params: dict, field_: str, required: bool = True) -> str:
+        v = params.get(field_)
+        if v is None and not required:
+            return ""
+        if not isinstance(v, str) or not v.strip():
+            raise Fail("invalid", f"{field_} must be text.")
+        return v
+
+    def _who(self, params: dict, writer) -> tuple[str, str, int]:
+        key, session = self._text(params, "key"), self._text(params, "session")
+        pid = params.get("pid")
+        if pid is not None and (not isinstance(pid, int) or isinstance(pid, bool)):
+            raise Fail("invalid", "pid must be a whole number.")
+        return key, session, session_pid(peer_pid(writer.get_extra_info("socket")), pid, self._proc)
+
+    def _phone_name_of(self, key: str) -> str:
+        for ph in self.phones.values():
+            if (ph.device_id or ph.fp) == key:
+                return ph.name
+        return self._queue_names.get(key, key)
+
+    def _claim(self, params: dict, writer) -> dict:
+        key, session, pid = self._who(params, writer)
+        name = self._text(params, "name", required=False) or session
+        self._queue_names.setdefault(key, self._text(params, "phone_name", required=False) or key)
+        r = self.queue.claim(key, session, name, pid)
+        self._changed()
+        return r
+
+    async def m_queue_claim(self, params, writer):
+        return self._claim(params, writer)
+
+    async def m_queue_touch(self, params, writer):
+        key, session, _ = self._who(params, writer)
+        try:
+            self.queue.touch(key, session)
+        except NotHolder as e:
+            if e.holder_name is None:
+                self._claim(params, writer)
+                return {"claimed": True}
+            at = time_mod.strftime("%H:%M", time_mod.localtime(e.since_wall))
+            raise Fail("not_holder", f"{self._phone_name_of(key)} is in use by {e.holder_name} (since {at}). "
+                                     "phone_claim waits for it.")
+        return {}
+
+    async def m_queue_release(self, params, writer):
+        key, session = self._text(params, "key"), self._text(params, "session")
+        self.queue.release(key, session)
+        self._changed()
+        return {}
+
+    async def m_queue_status(self, params, writer):
+        def who(e):
+            return {"name": e["name"], "since": e["since"]}
+        return {"phones": [{"key": key, "phone": self._phone_name_of(key),
+                            "holder": who(line["holder"]) if line["holder"] else None,
+                            "waiting": [who(w) for w in line["waiting"]]}
+                           for key, line in self.queue.status().items()]}
+
     async def m_pair_find(self, params, writer):
         from .link import discovery
         if discovery.missing():
@@ -1890,7 +2010,9 @@ class Service:
                "chat.new": m_chat_new, "pair.find": m_pair_find, "pair.start": m_pair_start,
                "pair.cancel": m_pair_cancel, "phone.unpair": m_phone_unpair,
                "phone.addresses": m_phone_addresses, "phone.addresses_set": m_phone_addresses_set,
-               "app.serve": m_app_serve, "app.serve_stop": m_app_serve_stop}
+               "app.serve": m_app_serve, "app.serve_stop": m_app_serve_stop,
+               "queue.claim": m_queue_claim, "queue.touch": m_queue_touch,
+               "queue.release": m_queue_release, "queue.status": m_queue_status}
 
 
 # The window's drafts: kind -> (ops -> (the op that writes it, its arguments)); the busy entry
