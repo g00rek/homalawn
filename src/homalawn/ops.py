@@ -1133,6 +1133,37 @@ def app_update(s: Session, apk: Path | None = None) -> Result:
     return Result(said[-1] if said else "Done.", said[:-1], data={"outcome": outcome})
 
 
+def install(s: Session, apk: str) -> Result:
+    """Install an APK for testing over adb, on the adb device whose id is the selected phone's
+    (never another phone). Homa Lawn's link only carries Homa Lawn's own build, so no adb match is an error."""
+    t = s.transport()
+    path = Path(apk).expanduser()
+    if not path.is_file():
+        raise OpError(f"{apk} is not a file.")
+    try:
+        want = t.device_id()
+    except AdbError:
+        want = None
+    target = None
+    for serial in _adb_devices():
+        cand = AdbTransport(serial)
+        try:
+            got = cand.device_id()
+        except AdbError:
+            continue
+        if want and got == want:
+            target = cand
+            break
+    if target is None:
+        raise OpError(f"{t.label} is not on adb from this computer, so the app cannot be installed: connect it "
+                      "with `homalawn connect` (wireless debugging), then try again.")
+    try:
+        target.device.install(str(path))
+    except AdbError as e:
+        raise OpError(f"adb could not install {path.name} on {t.label}: {e}")
+    return Result(f"Installed {path.name} on {t.label} over adb.")
+
+
 def snapshot_restore(s: Session, name: str, force: bool = False) -> Result:
     la = _writer(s)
     notes: list[str] = []

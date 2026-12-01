@@ -203,6 +203,10 @@ class Device:
     def screencap(self) -> bytes:
         return self._adb("exec-out", "screencap -p")
 
+    def install(self, apk: str) -> None:
+        """`adb -s SERIAL install -r APK`; adb's own message on failure."""
+        self._adb("install", "-r", apk)
+
     def push(self, local: str, remote: str) -> None:
         self._adb("push", local, remote)
 

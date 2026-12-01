@@ -361,6 +361,11 @@ def build_server(session: ops.Session) -> MCPServer:
         return run(lambda _: ops.wallpaper(session, path, target=target, crop=crop),
                    undo=_wallpaper_hint)
 
+    @tool(W)
+    def phone_install(apk: Annotated[str, Field(description="APK file on this computer")]) -> str:
+        """Install an APK file on the selected phone over adb (for testing apps); fails if the phone is not on adb from this computer."""  # noqa: E501
+        return run(lambda _: ops.install(session, apk))
+
     @tool(SAVE)
     def phone_snapshot_save(name: Annotated[str | None, Field(description="name for the snapshot (default: "
                                                                           "manual-<date>-<time>)")] = None) -> str:

@@ -778,3 +778,12 @@ def test_cli_claim_release_queue(monkeypatch):
     assert "queue done" in r.invoke(cli.app, ["queue"]).output
     assert [c[2].get("wait_s") for c in calls if c[0] == "claim"] == [300, 120]
     assert [c[0] for c in calls] == ["claim", "claim", "release", "queue"]
+
+
+def test_install_command_passes_the_apk(tmp_path, monkeypatch):
+    seen = []
+    apk = tmp_path / "a.apk"
+    apk.write_bytes(b"x")
+    monkeypatch.setattr(ops, "install", lambda s, a: seen.append(a) or ops.Result("Installed a.apk on Pixel over adb."))
+    res = CliRunner().invoke(cli.app, ["install", str(apk)])
+    assert res.exit_code == 0 and seen == [str(apk)] and "Installed a.apk" in res.output

@@ -739,6 +739,12 @@ def claim(wait: int = typer.Option(5, "--wait", min=0, metavar="MINUTES",
     _show(_do(ops.phone_claim, wait_s=wait * 60))
 
 
+@app.command("install")
+def install_cmd(apk: Path = typer.Argument(..., dir_okay=False, help="APK file to install on the phone")):
+    """Install an APK for testing on the phone over adb (the connection that is this phone)."""
+    _show(_do(ops.install, str(apk)))
+
+
 @app.command()
 def release():
     """Give the phone back when your task on it is done, so the next session can use it."""

@@ -495,3 +495,69 @@ def test_phone_claim_service_down_is_queue_down():
     with pytest.raises(ops.OpError) as e:
         ops.phone_claim(gated(Down()))
     assert e.value.code == "queue_down"
+
+
+class FakeAdbT:
+    """An adb transport stand-in: a serial, the id its phone reports, and the installs it was asked for."""
+    name = "adb"
+    installed: list = []
+
+    def __init__(self, serial, ids):
+        self.serial, self.label, self._id = serial, serial, ids[serial]
+        self.device = self
+
+    def device_id(self):
+        if isinstance(self._id, Exception):
+            raise self._id
+        return self._id
+
+    def install(self, apk):
+        FakeAdbT.installed.append((self.serial, apk))
+
+
+def _adb_world(monkeypatch, ids):
+    FakeAdbT.installed = []
+    monkeypatch.setattr(ops, "_adb_devices", lambda: list(ids))
+    monkeypatch.setattr(ops, "AdbTransport", lambda serial: FakeAdbT(serial, ids))
+
+
+def test_install_uses_adb_serial_with_matching_device_id_only(monkeypatch, tmp_path):
+    apk = tmp_path / "app-debug.apk"
+    apk.write_bytes(b"x")
+    _adb_world(monkeypatch, {"goo-1": "other-id", "unreadable": ops.AdbError("offline"), "test-1": "dev-1"})
+    r = ops.install(gated(FakeQueue()), str(apk))
+    assert FakeAdbT.installed == [("test-1", str(apk))]
+    assert r.text == "Installed app-debug.apk on Pixel over adb."
+
+
+def test_install_without_matching_adb_says_what_to_do(monkeypatch, tmp_path):
+    apk = tmp_path / "app-debug.apk"
+    apk.write_bytes(b"x")
+    _adb_world(monkeypatch, {"goo-1": "other-id"})
+    with pytest.raises(ops.OpError) as e:
+        ops.install(gated(FakeQueue()), str(apk))
+    assert str(e.value) == ("Pixel is not on adb from this computer, so the app cannot be installed: connect it "
+                            "with `homalawn connect` (wireless debugging), then try again.")
+    assert FakeAdbT.installed == []
+
+
+def test_install_is_gated(monkeypatch, tmp_path):
+    apk = tmp_path / "app-debug.apk"
+    apk.write_bytes(b"x")
+    _adb_world(monkeypatch, {"test-1": "dev-1"})
+    q = FakeQueue()
+    q.touch_error = QueueError("not_holder", BUSY)
+    with pytest.raises(ops.OpError) as e:
+        ops.install(gated(q), str(apk))
+    assert e.value.code == "phone_busy" and FakeAdbT.installed == []
+
+
+def test_install_failure_carries_adbs_message(monkeypatch, tmp_path):
+    apk = tmp_path / "app-debug.apk"
+    apk.write_bytes(b"x")
+    _adb_world(monkeypatch, {"test-1": "dev-1"})
+    def boom(self, a):
+        raise ops.AdbError("Failure [INSTALL_FAILED_VERSION_DOWNGRADE]")
+    monkeypatch.setattr(FakeAdbT, "install", boom)
+    with pytest.raises(ops.OpError, match="INSTALL_FAILED_VERSION_DOWNGRADE"):
+        ops.install(gated(FakeQueue()), str(apk))
