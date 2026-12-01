@@ -111,7 +111,7 @@ QUEUE_DOWN = ("The Homa Lawn service is not running, so the phone cannot be rese
 def _device_key(t: Transport) -> str:
     try:
         key = t.device_id()
-    except AdbError:
+    except TransportError:
         key = None
     if not key:
         raise OpError(f"Cannot tell which phone {t.label} is, so it cannot be reserved: reconnect it with "
@@ -539,14 +539,13 @@ def phone_claim(s: Session, wait_s: float = 300, poll_s: float = 3, sleep: Calla
 
 
 def phone_release(s: Session) -> Result:
-    """Give the phone back to the line."""
+    """Give back every phone this session holds or waits for (not only the selected one)."""
     c = s.caller
     if c is None:
         return Result(NO_QUEUE)
-    with s.ungated():
-        t = s.transport()
-    _queue_call(s._queue().release, _device_key(t), c.session)
-    return Result(f"Released {t.label}.")
+    r = _queue_call(s._queue().release_session, c.session)
+    return Result("Released every phone this session held." if r.get("released", True)
+                  else "This session held no phone.")
 
 
 def phone_queue(s: Session) -> Result:
@@ -1143,20 +1142,8 @@ def install(s: Session, apk: str) -> Result:
     path = Path(apk).expanduser()
     if not path.is_file():
         raise OpError(f"{apk} is not a file.")
-    try:
-        want = t.device_id()
-    except AdbError:
-        want = None
-    target = None
-    for serial in _adb_devices():
-        cand = AdbTransport(serial)
-        try:
-            got = cand.device_id()
-        except AdbError:
-            continue
-        if want and got == want:
-            target = cand
-            break
+    want = _device_key(t)
+    target = next((cand for cand in map(AdbTransport, _adb_devices()) if cand.device_id() == want), None)
     if target is None:
         raise OpError(f"{t.label} is not on adb from this computer, so the app cannot be installed: connect it "
                       "with `homalawn connect` (wireless debugging), then try again.")
@@ -1172,16 +1159,19 @@ SHARE_CHUNK = 8 << 20      # one launcher.share_chunk piece, as app updates send
 SHARE_STALLS = 3           # bad_offset answers in a row without progress before giving up
 
 
-def _stage_in_pieces(t: Transport, name: str, p: Path, chunk: int) -> str:
+def _stage_in_pieces(t: Transport, name: str, p: Path, chunk: int,
+                     each: Callable[[], None] = lambda: None) -> str:
     """Send `p` over the link in launcher.share_chunk pieces of at most `chunk` bytes, read from disk
     piece by piece; the phone answers bad_offset (with `expected`) when it holds less than was sent,
-    and the sending continues from there. Returns the staged file's path on the phone."""
+    and the sending continues from there. `each` runs before every piece (the queue's idle clock).
+    Returns the staged file's path on the phone."""
     size = p.stat().st_size
     offset, best, stalls, path = 0, 0, 0, None
     with p.open("rb") as f:
         while path is None or offset < size:
             f.seek(offset)
             piece = f.read(chunk)
+            each()
             try:
                 r, _ = t.request("launcher.share_chunk", {"name": name, "offset": offset}, piece)
             except ProviderError as e:
@@ -1200,10 +1190,11 @@ def _stage_in_pieces(t: Transport, name: str, p: Path, chunk: int) -> str:
 
 def share(s: Session, path: str, package: str, text: str | None = None, chunk: int = SHARE_CHUNK) -> Result:
     """Open `package`'s share screen on the phone with a video or picture from this computer (patch
-    0039, `launcher.share`): the file is staged in Homa Lawn's private folder (over the link in pieces
-    of at most 8 MiB, so a film of any size goes; over adb in one), which the phone puts in the
-    gallery as Homa Lawn's own entry under the file's name and hands to the app. `text` goes along as
-    the shared text. The phone is asked first whether it can share, so an old build copies nothing."""
+    0039, `launcher.share`): the file is staged in Homa Lawn's private folder over the link in pieces
+    of at most 8 MiB, so a film of any size goes, and every piece keeps this session's hold on the
+    phone; the phone puts it in the gallery as Homa Lawn's own entry under the file's name and hands
+    it to the app. `text` goes along as the shared text. The phone is asked first whether it can
+    share, so an old build copies nothing. Sharing is link-only: over adb nothing is sent."""
     p = Path(path).expanduser()
     if not p.is_file():
         raise OpError(f"{path} is not a file.")
@@ -1212,6 +1203,9 @@ def share(s: Session, path: str, package: str, text: str | None = None, chunk: i
         raise OpError(f"{p.name} is not a video or a picture, so it cannot be shared (Homa Lawn shares video and "
                       "image files, known by their extension).")
     t = s.transport()
+    if t.name != "link":
+        raise OpError(f"Sharing needs Homa Lawn's link to {t.label}, which does not answer now; check the phone "
+                      "is on the same network and try again.")
     ext = p.suffix.lower() if re.fullmatch(r"\.[a-z0-9]{1,10}", p.suffix.lower()) else ""
     name = f"share-{uuid.uuid4().hex[:16]}{ext}"
     params = {"mime": mime, "package": package, "name": p.name}
@@ -1221,8 +1215,8 @@ def share(s: Session, path: str, package: str, text: str | None = None, chunk: i
     def go():
         try:
             t.call("launcher.share", {"check": True})
-            staged = (_stage_in_pieces(t, name, p, chunk) if t.name == "link"
-                      else t.write_private(name, p.read_bytes()))
+            staged = _stage_in_pieces(t, name, p, chunk,
+                                      (lambda: _gate(s, t)) if s.caller is not None else (lambda: None))
             return t.call("launcher.share", {"path": staged, **params})
         except ProviderError as e:
             if e.code == "unknown_method":

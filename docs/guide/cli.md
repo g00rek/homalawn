@@ -121,9 +121,9 @@ An agent session reserves a phone for a task; the commands you type yourself are
 | Command | What it does |
 |---|---|
 | `claim [--wait MINUTES]` | Reserve the phone for this session. When another session has it, waits in line (default 5 minutes), says its place and who holds the phone. The reservation ends with `release`, or after 10 minutes without an action. |
-| `release` | Give the phone back so the next session can use it. |
+| `release` | Give back every phone this session holds so the next session can use it. |
 | `queue` | Show who is using each phone and who is waiting. |
-| `share FILE --app PACKAGE [--text TEXT]` | `homalawn share ~/Videos/clip.mp4 --app com.instagram.android`: put a video or picture into the phone's gallery and open that app's share screen with it. Needs a phone app with this feature (the next release). |
+| `share FILE --app PACKAGE [--text TEXT]` | `homalawn share ~/Videos/clip.mp4 --app com.instagram.android`: put a video or picture into the phone's gallery and open that app's share screen with it, over the Homa Lawn link (not adb). Needs a phone app with this feature (the next release). |
 | `install APK` | `homalawn install app-debug.apk`: install a test app over the phone's own adb connection; without adb for that phone it says to run `connect`. |
 
 ### Desktop and agents

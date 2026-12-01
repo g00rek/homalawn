@@ -750,13 +750,13 @@ def share_cmd(file: Path = typer.Argument(..., dir_okay=False, help="video or pi
               app_: str = typer.Option(..., "--app", metavar="PACKAGE", help="the app to share into, e.g. "
                                                                              "com.instagram.android"),
               text: str | None = typer.Option(None, "--text", help="text shared along with the file")):
-    """Open an app's share screen on the phone with a video or picture from this computer."""
+    """Open an app's share screen on the phone with a video or picture from this computer (over the Homa Lawn link)."""
     _show(_do(ops.share, str(file), app_, text=text))
 
 
 @app.command()
 def release():
-    """Give the phone back when your task on it is done, so the next session can use it."""
+    """Give back every phone this session holds when your task is done, so the next session can use it."""
     _show(_do(ops.phone_release))
 
 

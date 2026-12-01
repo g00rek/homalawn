@@ -63,6 +63,7 @@ from . import appid, env, gradients, icons, look as look_mod, lookconf, phonekey
 from .link import addresses
 from .link.client import LinkDown
 from .phonequeue import NotHolder, PhoneQueue
+from .agentid import claude_ancestor, read_proc as _read_proc
 
 log = logging.getLogger("homalawn.daemon")
 
@@ -160,30 +161,13 @@ def peer_pid(sock: socket.socket) -> int:
     return struct.unpack("3i", creds)[0]
 
 
-def _read_proc(pid: int) -> tuple[str, int]:
-    """(comm, parent pid) of a process from /proc; raises OSError/ValueError when it is gone."""
-    base = Path("/proc") / str(pid)
-    comm = (base / "comm").read_text().strip()
-    stat = (base / "stat").read_text()
-    return comm, int(stat[stat.rindex(")") + 2:].split()[1])
-
-
 def session_pid(peer: int, pid: int | None = None, proc: Callable[[int], tuple[str, int]] = _read_proc) -> int:
-    """The process whose life ends a session's claim: the caller's HOMALAWN_SESSION_PID when it
-    sent one, else the nearest `claude` ancestor of the connecting process, else that process."""
+    """The process whose life ends a session's claim: the pid the caller sent (HOMALAWN_SESSION_PID, or
+    its `claude` ancestor, agentid.caller), else the nearest `claude` ancestor of the connecting process,
+    else that process."""
     if pid:
         return pid
-    cur, seen = peer, set()
-    while cur > 1 and cur not in seen:
-        seen.add(cur)
-        try:
-            comm, parent = proc(cur)
-        except (OSError, ValueError, KeyError, IndexError):
-            break
-        if comm == "claude":
-            return cur
-        cur = parent
-    return peer
+    return claude_ancestor(peer, proc) or peer
 
 
 def applied_path() -> Path:
@@ -1767,16 +1751,17 @@ class Service:
             self._changed()
         return {}
 
-    def _release_session(self, session: str) -> None:
+    def _release_session(self, session: str) -> bool:
         before = self._queue_view()
-        self.queue.release_session(session)
+        was = self.queue.release_session(session)
         if self._queue_view() != before:
             self._changed()
+        return was
 
     async def m_queue_release_session(self, params, writer):
-        """Release one session on every phone (holder or waiter), e.g. when its chat ends."""
-        self._release_session(self._text(params, "session"))
-        return {}
+        """Release one session on every phone (holder or waiter), e.g. when its chat ends or it calls
+        phone_release; `released`: whether it was on any line."""
+        return {"released": self._release_session(self._text(params, "session"))}
 
     async def m_queue_status(self, params, writer):
         def who(e):

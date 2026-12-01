@@ -244,7 +244,7 @@ def build_server(session: ops.Session) -> MCPServer:
 
     @tool(SAVE)
     def phone_release() -> str:
-        """Give the selected phone back to the line when your task on it is done, so the next session can use it at once. Also leaves the line if you were only waiting."""
+        """Give back every phone this session holds when your task is done, so the next session can use it at once. Also leaves every line you were only waiting in."""
         return run(lambda _: ops.phone_release(session))
 
     @tool(RO)
@@ -372,7 +372,7 @@ def build_server(session: ops.Session) -> MCPServer:
                                                               "e.g. com.instagram.android")],
                     text: Annotated[str | None, Field(description="text shared along with the file "
                                                                   "(a caption)")] = None) -> str:
-        """Open an app's share screen on the phone with a video or picture from this computer (the file is also saved to the phone's gallery). Use this instead of adb push and share intents; the person finishes the post in the app."""  # noqa: E501
+        """Open an app's share screen on the phone with a video or picture from this computer (the file is also saved to the phone's gallery). Use this instead of adb push and share intents; the person finishes the post in the app. Needs Homa Lawn's link to the phone (not adb)."""  # noqa: E501
         return run(lambda _: ops.share(session, file, package, text=text))
 
     @tool(SAVE)

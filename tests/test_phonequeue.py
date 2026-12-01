@@ -168,6 +168,7 @@ def test_release_session_leaves_every_line():
     q.claim("a", "s1", "one", 1)
     q.claim("a", "s2", "two", 1)
     q.claim("b", "s2", "two", 1)
-    q.release_session("s2")
+    assert q.release_session("s2") is True
+    assert q.release_session("s2") is False   # on no line any more
     st = q.status()
     assert st["a"]["waiting"] == [] and st["a"]["holder"]["session"] == "s1" and st["b"]["holder"] is None

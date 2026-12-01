@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from homalawn.adb import AdbTransport
+from homalawn.adb import AdbError, AdbTransport
 from homalawn.transport import NotSupported, ProviderError, Transport
 from test_session import DB, FakeDevice
 
@@ -452,26 +452,48 @@ def test_apps_leave_out_the_launchers_home_entry_but_keep_its_settings_icon():
 
 
 # -- device_id: the phone's line key over adb -------------------------------------------------
-def _android_id_device(out):
+DEV = "a" * 64
+
+
+def _ping_device(answer):
+    """A phone whose Homa Lawn answers the provider's ping with `answer` (an exception is raised)."""
     class Dev:
         serial, calls = "emu", 0
 
-        def shell(self, *a):
-            assert a == ("settings", "get", "secure", "android_id")
+        def call(self, method, arg=None, extras=None):
+            assert method == "ping" and arg is None and extras is None
             Dev.calls += 1
-            return out
+            if isinstance(answer, BaseException):
+                raise answer
+            return answer
     return Dev()
 
 
-def test_adb_device_id_from_android_id():
-    import hashlib
-    dev = _android_id_device("abc\n")
+def test_adb_device_id_is_the_one_homa_lawn_reports_in_ping():
+    dev = _ping_device({"version": "15", "device_id": DEV})
     t = AdbTransport(device=dev)
-    want = hashlib.sha256(b"homalawn-device:abc").hexdigest()
-    assert t.device_id() == want and t.device_id() == want
-    assert dev.calls == 1  # cached
+    assert t.device_id() == DEV and t.device_id() == DEV
+    assert dev.calls == 1  # kept once known
 
 
-@pytest.mark.parametrize("out", ["", "\n", "null\n"])
-def test_adb_device_id_none_without_android_id(out):
-    assert AdbTransport(device=_android_id_device(out)).device_id() is None
+@pytest.mark.parametrize("answer", [{"version": "15"}, {"device_id": "not-a-hash"}, [],
+                                    AdbError("Unknown authority app.homalawn.provider"),
+                                    ProviderError("unknown method ping")])
+def test_adb_device_id_is_the_serial_without_homa_lawns_id(answer):
+    dev = _ping_device(answer)
+    t = AdbTransport(device=dev)
+    assert t.device_id() == "adb:emu" and t.device_id() == "adb:emu"
+    assert dev.calls == 2  # asked again: Homa Lawn may be installed meanwhile
+
+
+def test_adb_install_has_its_own_ten_minute_timeout(monkeypatch):
+    from homalawn import adb
+    seen = []
+
+    class P:
+        returncode, stdout, stderr = 0, b"Success\n", b""
+    monkeypatch.setattr(adb.subprocess, "run", lambda argv, **k: seen.append((argv, k["timeout"])) or P())
+    adb.Device("emu").install("/x/app.apk")
+    adb.Device("emu").shell("true")
+    assert seen == [(["adb", "-s", "emu", "install", "-r", "/x/app.apk"], 600),
+                    (["adb", "-s", "emu", "shell", "true"], 60)]

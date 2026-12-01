@@ -47,6 +47,8 @@ class FakeAdb:
         self.pkg = pkg  # the Homa Lawn app on the phone (when `installed`)
         self.keep_ok = keep_ok
         self.kept: list[str] = []  # packages taken off battery optimisation
+        self.device_id: str | None = None   # what Homa Lawn's launcher.ping reports (patch 0038)
+        self.device_id_after_install: str | None = None
 
     # -- subprocess.run style ------------------------------------------------
     def run(self, argv, capture_output=True, text=True, timeout=None, **kw):
@@ -67,6 +69,7 @@ class FakeAdb:
                 raise self.install_out
             if "Success" in self.install_out:
                 self.installed = Path(cmd[2]).read_bytes()
+                self.device_id = self.device_id_after_install or self.device_id
             return subprocess.CompletedProcess(argv, 0 if "Success" in self.install_out else 1, self.install_out, "")
         if cmd == ["shell", "getprop", "ro.serialno"]:
             import re
@@ -129,7 +132,8 @@ class FakeAdb:
             self.provider.append((method, arg))
             if method == "ping":
                 home = "true" if self.default_home else "false"
-                return ok(f'Result: Bundle[{{result={{"version":"15.Dev","default_home":{home}}}, ok=true}}]\n')
+                did = f',"device_id":"{self.device_id}"' if self.device_id else ""
+                return ok(f'Result: Bundle[{{result={{"version":"15.Dev","default_home":{home}{did}}}, ok=true}}]\n')
             return ok('Result: Bundle[{result={}, ok=true}]\n')
         raise AssertionError(f"unexpected shell command {words}")
 
@@ -1143,9 +1147,12 @@ def _setup_with(fake, apk_path, tmp_path, queue, caller):
     return out
 
 
+DEV = "d" * 64   # the device id Homa Lawn reports in launcher.ping
+
+
 def _agent_phone():
     fake = _paired_set_up_phone()
-    fake.settings["android_id"] = "abc123"
+    fake.device_id = DEV
     return fake
 
 
@@ -1159,13 +1166,11 @@ def test_agent_setup_on_a_held_phone_stops_with_phone_busy_before_any_change(tmp
 
 
 def test_agent_setup_on_a_free_phone_claims_and_releases(tmp_path, apk, proof):
-    from homalawn.agentid import device_id_of_android_id
     fake = _agent_phone()
     q = SetupQueue()
     _setup_with(fake, apk, tmp_path, q, AGENT)
-    key = device_id_of_android_id("abc123")
-    assert q.calls[0] == ("touch", key, "s-agent", "setup-tab", S23, 5)
-    assert q.calls[-1] == ("release", key, "s-agent")
+    assert q.calls[0] == ("touch", DEV, "s-agent", "setup-tab", S23, 5)
+    assert q.calls[1:] == [("release", DEV, "s-agent")]   # the same id after the install: not asked again
 
 
 def test_agent_setup_releases_when_it_fails(tmp_path, apk, proof):
@@ -1192,11 +1197,14 @@ def test_agent_setup_proceeds_when_the_service_is_down(tmp_path, apk, proof):
     assert [c[0] for c in q.calls] == ["touch"]
 
 
-def test_agent_setup_proceeds_when_the_device_id_is_unreadable(tmp_path, apk, proof):
-    fake = _paired_set_up_phone()   # android_id reads "null": no device id
-    q = SetupQueue("other")
+def test_agent_setup_without_homa_lawns_id_reserves_the_serial_then_the_id_after_install(tmp_path, apk, proof):
+    fake = _paired_set_up_phone()   # the old build reports no device_id: the line is "adb:<serial>"
+    fake.device_id_after_install = DEV
+    q = SetupQueue()
     _setup_with(fake, apk, tmp_path, q, AGENT)
-    assert q.calls == [] and fake.installed == b"new build"
+    assert [c[:2] for c in q.calls] == [("touch", f"adb:{S23}"), ("touch", DEV),
+                                        ("release", f"adb:{S23}"), ("release", DEV)]
+    assert fake.installed == b"new build"
 
 
 def test_agent_link_only_setup_claims_by_the_peers_device_id(tmp_path, apk, proof):

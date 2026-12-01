@@ -122,15 +122,24 @@ Methods: `subscribe`, `phones`, `service.info`, `phone.info`, `phone.unpair`, `p
 `chat.history`, `chat.send`, `chat.cancel`, `chat.new`.
 
 **The phone queue.** The service keeps one in-memory FIFO queue per phone (`phonequeue.py`),
-keyed by the phone's stable device id, through the methods `queue.claim`, `queue.touch`,
-`queue.release`, `queue.release_session` and `queue.status`. A holder is freed when its process is gone (the caller's
-`HOMALAWN_SESSION_PID`, else the nearest `claude` ancestor of the connection, else the connecting process) or after 10 idle minutes; a waiter that stops asking is
-dropped. Callers pass one gate: `ops._gate` runs before every phone action of an agent session and
-touches the queue (free, it claims; held by another, it fails `phone_busy`); `phone_claim`,
-`phone_release` and `phone_queue` are the explicit calls. A caller with no agent session (a person at
-the keyboard) skips the gate, and a stopped service gives `queue_down`. `setup.py` and the window's
-Agents chat (`chat.py`, one identity per conversation) go through the same queue. The queue is part
-of the state the window receives, which is how the Overview shows **In use**.
+through the methods `queue.claim`, `queue.touch`, `queue.release`, `queue.release_session` and
+`queue.status`. A phone's key is the device id Homa Lawn itself reports (patch 0038): the link
+learns it in `link.hello`, adb asks for it in `launcher.ping` through the provider (the shell's own
+`ANDROID_ID` is a different value on Android 8+); a phone without Homa Lawn's id is
+`adb:<serial>`. A caller (`agentid.caller`) is `HOMALAWN_SESSION`, else the nearest `claude`
+ancestor process as `claude:<pid>` (so an MCP server and a Bash command of one Claude session are
+one caller, also after `/clear` or a resume), else `CLAUDE_CODE_SESSION_ID`, else, for the MCP
+server only, `mcp:<pid>`. A holder is freed when its process is gone (the pid the caller sent, else
+the nearest `claude` ancestor of the connection, else the connecting process) or after 10 idle
+minutes; a waiter that stops asking is dropped. Callers pass one gate: `ops._gate` runs before
+every phone action of an agent session and touches the queue (free, it claims; held by another, it
+fails `phone_busy`); a share touches it again for every 8 MiB piece. `phone_claim`,
+`phone_release` (every phone of the session, `queue.release_session`) and `phone_queue` are the
+explicit calls. A caller with no agent session (a person at the keyboard) skips the gate, and a
+stopped service gives `queue_down`. `setup.py` and the window's Agents chat (`chat.py`, one
+identity per conversation, named "Homa Lawn chat" through `HOMALAWN_SESSION_NAME`) go through the
+same queue. The queue is part of the state the window receives, which is how the Overview shows
+**In use**.
 
 Recent additions the window relies on:
 

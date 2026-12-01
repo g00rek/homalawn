@@ -24,8 +24,11 @@ def _own_config(request, tmp_path, monkeypatch):
         monkeypatch.delenv("HOMALAWN_PACKAGE", raising=False)  # set above for the device tests
         # Tests run inside an agent session must not become a queued caller, nor dial the real
         # service: the new tests pass callers and a queue explicitly.
-        for k in ("HOMALAWN_SESSION", "HOMALAWN_SESSION_PID", "CLAUDE_CODE_SESSION_ID", "HC_TERMINAL_ID"):
+        for k in ("HOMALAWN_SESSION", "HOMALAWN_SESSION_PID", "HOMALAWN_SESSION_NAME", "CLAUDE_CODE_SESSION_ID",
+                  "HC_TERMINAL_ID"):
             monkeypatch.delenv(k, raising=False)
+        from homalawn import agentid
+        monkeypatch.setattr(agentid, "_claude_pid", lambda: None)   # nor the `claude` process running the tests
         monkeypatch.setenv("HOMALAWN_SOCKET", str(tmp_path / "no-service.sock"))
         monkeypatch.setenv("HOMALAWN_CONFIG", str(tmp_path / "own-config" / "config.toml"))
         monkeypatch.setenv("HOMALAWN_DATA", str(tmp_path / "own-data"))

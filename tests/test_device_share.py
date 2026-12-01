@@ -111,3 +111,14 @@ def test_share_refuses_a_path_outside_homa_lawns_folder(link_transport):
                                                "package": TARGET})
     assert e.value.code == "bad_path"
 
+
+
+def test_adb_and_the_link_key_this_phone_alike(link_transport, d):
+    """The phone queue, share's hold on the phone and install's adb match all key a phone by the
+    device id Homa Lawn reports: over adb (launcher.ping through the provider) it must be the one the
+    link learned, else one phone gets two lines and install never finds it."""
+    from homalawn.adb import AdbTransport
+    from homalawn.link import identity
+    over_adb = AdbTransport(d.serial, package=d.package).device_id()
+    assert identity.is_device_id(over_adb)
+    assert over_adb == link_transport.device_id()

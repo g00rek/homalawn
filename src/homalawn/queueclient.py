@@ -74,5 +74,9 @@ class QueueClient:
     def release(self, key: str, session: str) -> dict:
         return self.call("queue.release", {"key": key, "session": session})
 
+    def release_session(self, session: str) -> dict:
+        """Release `session` on every phone; {"released": whether it was on any line}."""
+        return self.call("queue.release_session", {"session": session})
+
     def status(self) -> dict:
         return self.call("queue.status", {})

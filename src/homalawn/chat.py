@@ -583,7 +583,8 @@ class Chat:
             if not exe:
                 raise ChatError("not_installed", f"{spec.name} is not installed (not on PATH).")
             child_env = {**os.environ, "HOMALAWN_SESSION": f"chat:{self.conversation}",
-                         "HOMALAWN_SESSION_PID": str(os.getpid())}
+                         "HOMALAWN_SESSION_PID": str(os.getpid()),
+                         "HOMALAWN_SESSION_NAME": "Homa Lawn chat"}
             if phone:
                 child_env["HOMALAWN_PHONE"] = phone
             self._proc = await asyncio.create_subprocess_exec(

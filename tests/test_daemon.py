@@ -3010,13 +3010,14 @@ def test_release_session_frees_a_holder_and_a_waiter_on_every_phone(tmp_path):
         await c.call("queue.claim", key=DID, session="s2", name="two", phone_name="A", pid=os.getpid())
         await c.call("queue.claim", key="other-phone", session="s2", name="two", phone_name="A", pid=os.getpid())
         await c.call("queue.claim", key=DID, session="s3", name="three", phone_name="A", pid=os.getpid())
-        assert (await c.call("queue.release_session", session="s2"))["result"] == {}
+        assert (await c.call("queue.release_session", session="s2"))["result"] == {"released": True}
         st = {p["key"]: p for p in (await c.call("queue.status"))["result"]["phones"]}
         assert [w["name"] for w in st[DID]["waiting"]] == ["three"] and st[DID]["holder"]["name"] == "one"
         assert st["other-phone"]["waiting"] == []
-        assert (await c.call("queue.release_session", session="s1"))["result"] == {}
+        assert (await c.call("queue.release_session", session="s1"))["result"] == {"released": True}
         st = {p["key"]: p for p in (await c.call("queue.status"))["result"]["phones"]}
         assert st[DID]["holder"]["name"] == "three" and st["other-phone"]["holder"] is None
+        assert (await c.call("queue.release_session", session="s1"))["result"] == {"released": False}
     qrun(tmp_path, body)
 
 

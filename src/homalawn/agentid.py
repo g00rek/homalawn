@@ -1,15 +1,15 @@
 """Who is calling Homa Lawn, and which phone it is: the two facts the phone queue needs.
 
-A caller is a session (from the environment), with a display name (its Herdr tab, else its folder).
-A phone is named by its device id, the same hash the phone reports (patch 0038).
+A caller is a session, with a display name (HOMALAWN_SESSION_NAME, else its Herdr tab, else its folder).
+A phone is named by the device id Homa Lawn itself reports (patch 0038), over the link or over adb.
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import subprocess
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable, Mapping
 
 
@@ -17,12 +17,34 @@ from typing import Callable, Mapping
 class Caller:
     session: str
     name: str
-    pid: int | None   # HOMALAWN_SESSION_PID when set; else None and the service resolves liveness
+    pid: int | None   # the process whose life ends the claim; None and the service resolves it
 
 
-def device_id_of_android_id(aid: str) -> str:
-    """Lowercase hex SHA-256 of "homalawn-device:" + ANDROID_ID, UTF-8: exactly DeviceId.kt (patch 0038)."""
-    return hashlib.sha256(f"homalawn-device:{aid}".encode("utf-8")).hexdigest()
+def read_proc(pid: int) -> tuple[str, int]:
+    """(comm, parent pid) of a process from /proc; raises OSError/ValueError when it is gone."""
+    base = Path("/proc") / str(pid)
+    comm = (base / "comm").read_text().strip()
+    stat = (base / "stat").read_text()
+    return comm, int(stat[stat.rindex(")") + 2:].split()[1])
+
+
+def claude_ancestor(pid: int, proc: Callable[[int], tuple[str, int]] = read_proc) -> int | None:
+    """The nearest process named `claude` from `pid` up (itself included), None when there is none."""
+    cur, seen = pid, set()
+    while cur > 1 and cur not in seen:
+        seen.add(cur)
+        try:
+            comm, parent = proc(cur)
+        except (OSError, ValueError, KeyError, IndexError):
+            return None
+        if comm == "claude":
+            return cur
+        cur = parent
+    return None
+
+
+def _claude_pid() -> int | None:
+    return claude_ancestor(os.getpid())
 
 
 def _hc_where(terminal_id: str) -> str | None:
@@ -40,6 +62,8 @@ def _hc_where(terminal_id: str) -> str | None:
 
 
 def _name(environ: Mapping[str, str], hc: Callable[[str], str | None], cwd: Callable[[], str]) -> str:
+    if environ.get("HOMALAWN_SESSION_NAME"):
+        return environ["HOMALAWN_SESSION_NAME"]
     tid = environ.get("HC_TERMINAL_ID")
     if tid:
         try:
@@ -53,16 +77,27 @@ def _name(environ: Mapping[str, str], hc: Callable[[str], str | None], cwd: Call
 
 
 def caller(mcp: bool = False, environ: Mapping[str, str] = os.environ,
-           hc: Callable[[str], str | None] = _hc_where, cwd: Callable[[], str] = os.getcwd) -> Caller | None:
-    """HOMALAWN_SESSION, else CLAUDE_CODE_SESSION_ID, else (MCP server only) "mcp:<pid>". A bare CLI
-    with none of them is not a caller (None): it is never queued."""
-    session = environ.get("HOMALAWN_SESSION") or environ.get("CLAUDE_CODE_SESSION_ID")
+           hc: Callable[[str], str | None] = _hc_where, cwd: Callable[[], str] = os.getcwd,
+           claude_pid: Callable[[], int | None] | None = None) -> Caller | None:
+    """HOMALAWN_SESSION (pid: HOMALAWN_SESSION_PID); else the nearest `claude` ancestor process as
+    "claude:<pid>", so an MCP server and a Bash command of one Claude session are always the same caller,
+    also after /clear or a resume; else CLAUDE_CODE_SESSION_ID; else (MCP server only) "mcp:<pid>".
+    A bare CLI with none of them is not a caller (None): it is never queued."""
+    pid: int | None = None
+    session = environ.get("HOMALAWN_SESSION")
+    if session:
+        try:
+            pid = int(environ["HOMALAWN_SESSION_PID"])
+        except (KeyError, ValueError):
+            pid = None
+    else:
+        cp = (claude_pid or _claude_pid)()
+        if cp:
+            session, pid = f"claude:{cp}", cp
+        else:
+            session = environ.get("CLAUDE_CODE_SESSION_ID")
     if not session:
         if not mcp:
             return None
         session = f"mcp:{os.getpid()}"
-    try:
-        pid = int(environ["HOMALAWN_SESSION_PID"])
-    except (KeyError, ValueError):
-        pid = None
     return Caller(session=session, name=_name(environ, hc, cwd), pid=pid)

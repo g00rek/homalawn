@@ -9,10 +9,10 @@ import time
 from typing import Any, Callable
 
 from . import appid
-from .agentid import device_id_of_android_id
 from .transport import NotSupported, ProviderError, TransportError
 
 TIMEOUT_S = 60
+INSTALL_TIMEOUT_S = 600   # `adb install` of a big test APK over wireless adb
 # `run-as` works only for a debuggable app: the test build and the old app, not the release build
 NOT_DEBUGGABLE = ("Over adb, files move only to a debuggable Homa Lawn (the test build); {pkg} is reached "
                   "over the paired link for this: pair once with `homalawn pair HOST`, or use `--via link`.")
@@ -33,13 +33,14 @@ class AdbError(TransportError):
     pass
 
 
-def subprocess_runner(argv: list[str], stdin: bytes | None = None) -> tuple[int, bytes, bytes]:
+def subprocess_runner(argv: list[str], stdin: bytes | None = None,
+                      timeout: float = TIMEOUT_S) -> tuple[int, bytes, bytes]:
     try:
-        p = subprocess.run(argv, input=stdin, capture_output=True, timeout=TIMEOUT_S)
+        p = subprocess.run(argv, input=stdin, capture_output=True, timeout=timeout)
     except FileNotFoundError:
         raise AdbError("adb is not installed or not on PATH (install Android platform-tools)")
     except subprocess.TimeoutExpired:
-        raise AdbError(f"adb did not answer within {TIMEOUT_S}s (phone unreachable?): {' '.join(argv[3:])[:120]}")
+        raise AdbError(f"adb did not answer within {timeout:g}s (phone unreachable?): {' '.join(argv[3:])[:120]}")
     return p.returncode, p.stdout, p.stderr
 
 
@@ -123,8 +124,13 @@ class Device:
             return next(iter(installed), None)
         return pick_package(installed, self.home_holder())
 
-    def _adb(self, *args: str, stdin: bytes | None = None) -> bytes:
-        code, out, err = self._run(["adb", "-s", self.serial, *args], stdin)
+    def _adb(self, *args: str, stdin: bytes | None = None, timeout: float | None = None) -> bytes:
+        """`timeout` (seconds) replaces TIMEOUT_S for this command; only the real runner takes one."""
+        argv = ["adb", "-s", self.serial, *args]
+        if timeout is not None and self._run is subprocess_runner:
+            code, out, err = subprocess_runner(argv, stdin, timeout=timeout)
+        else:
+            code, out, err = self._run(argv, stdin)
         if code != 0:
             msg = (err or out).decode(errors="replace").strip()
             raise AdbError(msg or f"adb exited with {code}")
@@ -204,8 +210,9 @@ class Device:
         return self._adb("exec-out", "screencap -p")
 
     def install(self, apk: str) -> None:
-        """`adb -s SERIAL install -r APK`; adb's own message on failure."""
-        self._adb("install", "-r", apk)
+        """`adb -s SERIAL install -r APK`; adb's own message on failure. A big test APK over wireless
+        adb takes minutes, so this has its own INSTALL_TIMEOUT_S."""
+        self._adb("install", "-r", apk, timeout=INSTALL_TIMEOUT_S)
 
     def push(self, local: str, remote: str) -> None:
         self._adb("push", local, remote)
@@ -234,14 +241,21 @@ class AdbTransport:
         self.label = self.serial
         self._home: str | None = None
         self._device_id: str | None = None
-        self._device_id_read = False
 
-    def device_id(self) -> str | None:
-        """The phone's device id from its ANDROID_ID, read once; None when the phone gives none."""
-        if not self._device_id_read:
-            aid = self.device.shell("settings", "get", "secure", "android_id").strip()
-            self._device_id = device_id_of_android_id(aid) if aid and aid != "null" else None
-            self._device_id_read = True
+    def device_id(self) -> str:
+        """The phone's line key: the device id Homa Lawn itself reports in launcher.ping (patch 0038),
+        the same one the link learns, so both roads key one phone alike (the shell user's ANDROID_ID is
+        not the one the app sees). Kept once known; "adb:<serial>" while Homa Lawn is not installed,
+        does not answer or reports none."""
+        if self._device_id is None:
+            from .link.identity import is_device_id
+            try:
+                did = self.call("launcher.ping").get("device_id")
+            except (TransportError, AttributeError):
+                did = None
+            if not is_device_id(did):
+                return f"adb:{self.serial}"
+            self._device_id = did
         return self._device_id
 
     # -- commands -----------------------------------------------------------

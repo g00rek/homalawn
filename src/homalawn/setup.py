@@ -87,11 +87,15 @@ class Reservation:
     def __init__(self, caller, queue=None):
         self.caller = caller
         self.queue = queue
-        self.key: str | None = None
+        self.keys: list[str] = []      # what this setup took (released at its end)
+        self._asked: set[str] = set()
 
     def claim(self, key: str | None, phone: str) -> None:
-        if self.caller is None or not key or self.key is not None:
+        """Reserve `key`; asked again with another key (the phone's own id once Homa Lawn is
+        installed, after "adb:<serial>" before it), that one is reserved too."""
+        if self.caller is None or not key or key in self._asked:
             return
+        self._asked.add(key)
         from .queueclient import QueueClient, QueueDown, QueueError
         if self.queue is None:
             self.queue = QueueClient()
@@ -104,17 +108,16 @@ class Reservation:
             raise SetupError(str(e))
         if not r.get("claimed"):
             return   # already this session's own (phone_claim before setup): neither claimed nor released here
-        self.key = key
+        self.keys.append(key)
 
     def release(self) -> None:
-        if self.key is None:
-            return
         from .queueclient import QueueDown, QueueError
-        try:
-            self.queue.release(self.key, self.caller.session)
-        except (QueueDown, QueueError):
-            pass
-        self.key = None
+        for key in self.keys:
+            try:
+                self.queue.release(key, self.caller.session)
+            except (QueueDown, QueueError):
+                pass
+        self.keys = []
 
 
 def _device_key(t) -> str | None:
@@ -820,6 +823,8 @@ def _sequence(say, serial, apk, apk_dir, ask, debug_forward, run, runner, pair, 
                     None)
 
     install(say, t, choose_app(t, apk, apk_dir, phone, say=say), run=run, link_for=link_for, sleep=sleep)
+    if reserve is not None:   # a phone that had no Homa Lawn was "adb:<serial>"; now it has its own id
+        reserve.claim(_device_key(t), t.label)
     notifications(say, t)
     local_network(say, t)
     default_home(say, t)

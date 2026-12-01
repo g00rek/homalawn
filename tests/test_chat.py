@@ -203,7 +203,7 @@ def fake_agent(bin_dir: Path, exe: str, lines, wait: float = 0, code: int = 0, s
 import json, os, sys, time
 data = sys.stdin.read() if not sys.stdin.isatty() else ""
 with open({str(log)!r}, "a") as f:
-    f.write(json.dumps({{"argv": sys.argv[1:], "stdin": data, "phone": os.environ.get("HOMALAWN_PHONE"), "session": os.environ.get("HOMALAWN_SESSION"), "spid": os.environ.get("HOMALAWN_SESSION_PID")}}) + "\\n")
+    f.write(json.dumps({{"argv": sys.argv[1:], "stdin": data, "phone": os.environ.get("HOMALAWN_PHONE"), "session": os.environ.get("HOMALAWN_SESSION"), "spid": os.environ.get("HOMALAWN_SESSION_PID"), "sname": os.environ.get("HOMALAWN_SESSION_NAME")}}) + "\\n")
 for line in {[json.dumps(x) for x in lines]!r}:
     print(line, flush=True)
     time.sleep(0.01)
@@ -420,6 +420,7 @@ def test_chat_child_env_names_chat_session_and_service_pid(tmp_path, bin_dir):
     asyncio.run(go())
     one, two = calls(log)
     assert one["session"] == f"chat:{first}" and one["spid"] == str(os.getpid())
+    assert one["sname"] == "Homa Lawn chat"   # how the window and the queue name the chat
     assert two["session"] == one["session"]          # the id the agent hands back does not change it
     c.new()
     assert c.conversation != first

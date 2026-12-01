@@ -63,7 +63,7 @@ the one you mean. `HOMALAWN_PHONE` and `HOMALAWN_SERIAL` work as for the command
 | `phone_pref_set` | set a launcher setting |
 | `phone_wallpaper` | set the home, lock or both wallpapers from an image file on this computer |
 | `phone_snapshot_save` / `phone_snapshot_restore` | save the home screen under a name / restore a point in History |
-| `phone_claim` / `phone_release` / `phone_queue` | reserve the phone for this session (waits in line) / give it back / who holds each phone and who waits |
+| `phone_claim` / `phone_release` / `phone_queue` | reserve the phone for this session (waits in line) / give back every phone it holds / who holds each phone and who waits |
 | `phone_share` | put a video or picture into an app's share screen on the phone |
 | `phone_install` | install an APK on the phone over adb (for testing apps) |
 | `phone_undo` | undo the last change on this phone; repeat to go further back |
@@ -84,12 +84,14 @@ the Homa Lawn service keeps one queue for each phone.
 
 - **Reserve it for a task.** `phone_claim` (command `homalawn claim [--wait MINUTES]`) reserves the
   selected phone for the session. If another session has it, the call waits in line, says its place
-  and who holds the phone, and gives up after `--wait` minutes (default 5). Call it again to keep your
-  place. `phone_release` (`homalawn release`) gives the phone back when the task is done.
+  and who holds the phone, and gives up after `--wait` minutes (default 5; an agent's `wait_minutes`
+  goes up to 30). Call it again to keep your place. `phone_release` (`homalawn release`) gives back
+  every phone the session holds, and leaves every line it waits in, when the task is done.
   `phone_queue` (`homalawn queue`) shows who holds each phone and who waits.
 - **It also happens by itself.** Any phone action by an agent on a free phone reserves it. On a phone
   another session holds, the action fails with `phone_busy` and names the holder: the name of its
-  Herdr tab, or its folder. The agent is told to call `phone_claim` and never to work around it.
+  Herdr tab, or its folder ("Homa Lawn chat" for the window's chat). An MCP server and the commands
+  one Claude Code session runs count as one session. The agent is told to call `phone_claim` and never to work around it.
 - **It frees itself.** The reservation ends when the holding session's process ends, or after 10
   minutes without an action.
 - **Your own commands are never queued.** A command you type yourself, with no agent session behind
@@ -107,7 +109,9 @@ wait.
 this computer, puts it into the phone's gallery (Movies/Homa Lawn for a video, Pictures/Homa Lawn for
 a picture) and opens that app's share screen with it, for example `--app com.instagram.android`.
 `--text` goes along as the shared text. You finish the post in the app. A big file goes over the
-link in pieces of 8 MiB. It needs a phone app with this feature (the next release); an older app
+link in pieces of 8 MiB, and every piece keeps the phone reserved, so a long film never loses it.
+Sharing goes over Homa Lawn's link only: over adb it says the link does not answer and sends nothing.
+It needs a phone app with this feature (the next release); an older app
 says it is too old and nothing is copied. If the app is not on the phone or takes no such file, it
 says so.
 

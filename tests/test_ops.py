@@ -331,6 +331,10 @@ class FakeQueue:
         self.calls.append(("release", key, session))
         return {}
 
+    def release_session(self, session):
+        self.calls.append(("release_session", session))
+        return {"released": self.state != "nothing held"}
+
     def status(self):
         self.calls.append(("status",))
         return self.state
@@ -398,6 +402,31 @@ def test_adb_fallback_is_gated_on_same_device_id(paired, monkeypatch):
     s = ops.Session(caller=ME, queue=q, notify=lambda m: None)
     assert s.transport().name == "link" and s._t.label == "Pixel"   # FakeT stands in for adb
     assert [c[1] for c in q.calls] == ["same-id", "same-id"]
+
+
+def test_link_and_adb_key_one_phone_alike_by_homa_lawns_own_id(paired, monkeypatch):
+    """Over adb the key is the device id Homa Lawn reports in launcher.ping (patch 0038), the same one
+    the link learned, never one computed from the shell's ANDROID_ID (another value on Android 8+)."""
+    from homalawn.adb import AdbTransport
+    from homalawn.link import identity
+    from homalawn.link.identity import Peer
+    did = "c" * 64
+    identity.save_peer(Peer(fp=paired.fp, name="Pixel", hosts=[paired.addr], device_id=did))
+
+    class PingDevice:
+        serial = "emu-1"
+
+        def call(self, method, arg=None, extras=None):
+            assert method == "ping"
+            return {"version": "15", "device_id": did}
+    q = FakeQueue()
+    ops.Session(caller=ME, queue=q).transport()   # the link answers
+    monkeypatch.setattr(ops, "_link_to", lambda peers, only_hosts=None: (None, "Pixel does not answer"))
+    monkeypatch.setattr(ops, "AdbTransport", lambda serial: AdbTransport(device=PingDevice()))
+    monkeypatch.setattr(ops, "_single_device", lambda: "emu-1")
+    s = ops.Session(caller=ME, queue=q, notify=lambda m: None)
+    assert s.transport().name == "adb"
+    assert [c[1] for c in q.calls] == [did, did]
 
 
 @pytest.mark.parametrize("bad", [None, ops.AdbError("device offline")])
@@ -476,8 +505,8 @@ def test_phone_claim_without_a_caller_says_nothing_to_reserve():
 def test_phone_release_and_queue():
     q = FakeQueue()
     s = gated(q)
-    assert ops.phone_release(s).text == "Released Pixel."
-    assert q.calls == [("release", "dev-1", "s-me")]
+    assert ops.phone_release(s).text == "Released every phone this session held."
+    assert q.calls == [("release_session", "s-me")]   # every phone, not only the selected one; nothing dialled
     q.state = {"phones": [
         {"key": "a", "phone": "Pixel", "holder": None, "waiting": []},
         {"key": "b", "phone": "Fold", "holder": {"name": "tab-1", "since": 0}, "waiting": [{"name": "x", "since": 0}, {"name": "y", "since": 0}]}]}
@@ -485,7 +514,13 @@ def test_phone_release_and_queue():
     import time as _t
     at = _t.strftime("%H:%M", _t.localtime(0))
     assert lines == ["Pixel: free", f"Fold: in use by tab-1 since {at}; waiting: x, y"]
-    assert [c[0] for c in q.calls] == ["release", "status"]
+    assert [c[0] for c in q.calls] == ["release_session", "status"]
+
+
+def test_phone_release_says_when_nothing_was_held():
+    q = FakeQueue()
+    q.state = "nothing held"
+    assert ops.phone_release(gated(q)).text == "This session held no phone."
 
 
 def test_phone_claim_service_down_is_queue_down():
@@ -524,10 +559,18 @@ def _adb_world(monkeypatch, ids):
 def test_install_uses_adb_serial_with_matching_device_id_only(monkeypatch, tmp_path):
     apk = tmp_path / "app-debug.apk"
     apk.write_bytes(b"x")
-    _adb_world(monkeypatch, {"goo-1": "other-id", "unreadable": ops.AdbError("offline"), "test-1": "dev-1"})
+    _adb_world(monkeypatch, {"goo-1": "other-id", "no-homa": "adb:no-homa", "test-1": "dev-1"})
     r = ops.install(gated(FakeQueue()), str(apk))
     assert FakeAdbT.installed == [("test-1", str(apk))]
     assert r.text == "Installed app-debug.apk on Pixel over adb."
+
+
+def test_install_on_an_adb_phone_without_homa_lawns_id_goes_to_its_serial(monkeypatch, tmp_path):
+    apk = tmp_path / "app-debug.apk"
+    apk.write_bytes(b"x")
+    _adb_world(monkeypatch, {"goo-1": "other-id", "test-1": "adb:test-1"})
+    ops.install(gated(FakeQueue(), FakeT("adb:test-1")), str(apk))
+    assert FakeAdbT.installed == [("test-1", str(apk))]
 
 
 def test_install_without_matching_adb_says_what_to_do(monkeypatch, tmp_path):
@@ -567,19 +610,26 @@ SHARED = {"uri": "content://media/external/video/media/7"}
 
 
 class FakeShareT(FakeT):
-    """A phone over adb: stages files whole and answers launcher.share (or fails the real share
-    with `error`; `old`: a build without launcher.share)."""
-    name = "adb"
+    """A phone over the link: the file arrives in launcher.share_chunk pieces; it answers
+    launcher.share (or fails the real share with `error`; `old`: a build without launcher.share)."""
+    name = "link"
 
     def __init__(self, error=None, old=False):
         super().__init__()
         self.sent = []
         self.error = error
         self.old = old
+        self.pieces = []
+        self.got = bytearray()
 
     def write_private(self, name, data):
-        self.sent.append(("write_private", name, data))
-        return f"/data/user/0/app.homalawn/files/omalawn/{name}"
+        raise AssertionError("a share is sent in pieces")
+
+    def request(self, method, params=None, blob=None):
+        assert method == "launcher.share_chunk" and params["offset"] == len(self.got)
+        self.pieces.append(len(blob))
+        self.got += blob
+        return {"path": f"/data/user/0/app.homalawn/files/omalawn/{params['name']}", "received": len(self.got)}, None
 
     def call(self, method, params=None):
         from homalawn.transport import ProviderError
@@ -593,23 +643,7 @@ class FakeShareT(FakeT):
         return SHARED
 
 
-class FakeShareLink(FakeShareT):
-    """A phone over the link: the file arrives in launcher.share_chunk pieces."""
-    name = "link"
-
-    def __init__(self, **kw):
-        super().__init__(**kw)
-        self.pieces = []
-        self.got = bytearray()
-
-    def write_private(self, name, data):
-        raise AssertionError("over the link a share is sent in pieces")
-
-    def request(self, method, params=None, blob=None):
-        assert method == "launcher.share_chunk" and params["offset"] == len(self.got)
-        self.pieces.append(len(blob))
-        self.got += blob
-        return {"path": f"/data/user/0/app.homalawn/files/omalawn/{params['name']}", "received": len(self.got)}, None
+FakeShareLink = FakeShareT
 
 
 def test_share_stages_then_calls_launcher_share(tmp_path):
@@ -617,15 +651,53 @@ def test_share_stages_then_calls_launcher_share(tmp_path):
     clip.write_bytes(b"\x00\x00\x00\x18ftypmp42")
     t, q = FakeShareT(), FakeQueue()
     r = ops.share(gated(q, t), str(clip), "com.instagram.android", text="Hello #film")
-    check, (w, name, data), (c, method, params) = t.sent
+    check, (c, method, params) = t.sent
     assert check == ("call", "launcher.share", {"check": True})   # asked before any bytes go
-    assert w == "write_private" and data == clip.read_bytes() and name.endswith(".mp4")
-    assert c == "call" and method == "launcher.share"
-    assert params == {"path": f"/data/user/0/app.homalawn/files/omalawn/{name}", "mime": "video/mp4",
+    assert bytes(t.got) == clip.read_bytes() and t.pieces == [len(t.got)]
+    assert c == "call" and method == "launcher.share" and params["path"].endswith(".mp4")
+    assert params == {"path": params["path"], "mime": "video/mp4",
                       "package": "com.instagram.android", "text": "Hello #film", "name": "Film 1.mp4"}
     assert r.text == "Opened com.instagram.android's share screen with Film 1.mp4 on Pixel."
     assert r.data == SHARED
     assert q.calls and q.calls[0][0] == "touch"   # a phone action: it reserves the phone
+
+
+def test_share_over_adb_refuses_before_sending_anything(tmp_path):
+    clip = tmp_path / "a.mp4"
+    clip.write_bytes(b"x")
+    t = FakeShareT()
+    t.name, t.label = "adb", "emulator-5560"
+    with pytest.raises(ops.OpError) as e:
+        ops.share(gated(FakeQueue(), t), str(clip), "com.instagram.android")
+    assert str(e.value) == ("Sharing needs Homa Lawn's link to emulator-5560, which does not answer now; check the "
+                            "phone is on the same network and try again.")
+    assert t.sent == [] and t.pieces == []
+
+
+def test_share_keeps_the_phone_with_every_piece(tmp_path):
+    """A long transfer is one action of many pieces: each piece refreshes the idle clock, so the
+    phone is never lost in the middle of a film."""
+    f = tmp_path / "a.mp4"
+    f.write_bytes(b"0123456789")
+    t, q = FakeShareT(), FakeQueue()
+    ops.share(gated(q, t), str(f), "com.x", chunk=4)
+    assert t.pieces == [4, 4, 2]
+    assert [c[0] for c in q.calls] == ["touch"] * 4   # the action itself, then one per piece
+
+
+def test_share_stops_when_the_phone_is_taken_in_the_middle(tmp_path):
+    f = tmp_path / "a.mp4"
+    f.write_bytes(b"0123456789")
+    q = FakeQueue()
+
+    class Taken(FakeShareT):
+        def request(self, method, params=None, blob=None):
+            q.touch_error = QueueError("not_holder", BUSY)   # lost after the first piece
+            return super().request(method, params, blob)
+    t = Taken()
+    with pytest.raises(ops.OpError) as e:
+        ops.share(gated(q, t), str(f), "com.x", chunk=4)
+    assert e.value.code == "phone_busy" and t.pieces == [4]
 
 
 def test_share_over_link_sends_pieces_of_at_most_8_mib_never_reading_whole(tmp_path, monkeypatch):
@@ -681,16 +753,15 @@ def test_share_rejects_other_types(tmp_path):
     assert t.sent == []
 
 
-@pytest.mark.parametrize("cls", [FakeShareT, FakeShareLink])
-def test_share_on_old_build_says_update(tmp_path, cls):
+def test_share_on_old_build_says_update(tmp_path):
     clip = tmp_path / "a.mp4"
     clip.write_bytes(b"x")
-    t = cls(old=True)
+    t = FakeShareT(old=True)
     with pytest.raises(ops.OpError) as e:
         ops.share(gated(FakeQueue(), t), str(clip), "com.instagram.android")
     assert str(e.value) == "Homa Lawn on Pixel is too old to share files; update it (`homalawn update`)."
     assert t.sent == [("call", "launcher.share", {"check": True})]   # nothing was copied
-    assert getattr(t, "pieces", []) == []
+    assert t.pieces == []
 
 
 def test_share_no_app_names_package(tmp_path):

@@ -69,6 +69,8 @@ def test_touch_release_status(server):
     assert c.release("k", "s1") == {}
     assert srv.seen[1]["params"] == {"key": "k", "session": "s1"}
     assert c.status() == {"phones": []}
+    assert c.release_session("s1") == {}
+    assert srv.seen[-1]["method"] == "queue.release_session" and srv.seen[-1]["params"] == {"session": "s1"}
 
 
 def test_an_error_reply_raises_queue_error_with_code_and_message(server):
