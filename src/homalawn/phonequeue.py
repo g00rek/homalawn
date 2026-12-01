@@ -103,6 +103,11 @@ class PhoneQueue:
         else:
             waiting[:] = [w for w in waiting if w.session != session]
 
+    def release_session(self, session: str) -> None:
+        """Release `session` on every phone, whether it holds the phone or waits for it."""
+        for key in list(self._lines):
+            self.release(key, session)
+
     def sweep(self) -> list[str]:
         now = self._clock()
         changed = []

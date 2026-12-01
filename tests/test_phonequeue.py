@@ -161,3 +161,13 @@ def test_holder_dies_with_no_waiters_leaves_line_free():
     assert q.sweep() == [KEY]
     assert q.status()[KEY]["holder"] is None
     assert q.claim(KEY, "b", "B", 2) == {"held": True}
+
+
+def test_release_session_leaves_every_line():
+    q = PhoneQueue()
+    q.claim("a", "s1", "one", 1)
+    q.claim("a", "s2", "two", 1)
+    q.claim("b", "s2", "two", 1)
+    q.release_session("s2")
+    st = q.status()
+    assert st["a"]["waiting"] == [] and st["a"]["holder"]["session"] == "s1" and st["b"]["holder"] is None

@@ -519,6 +519,10 @@ class Service:
             return {"holder": None, "waiting": 0}
         return {"holder": line["holder"]["name"] if line["holder"] else None, "waiting": len(line["waiting"])}
 
+    def _queue_view(self) -> list:
+        """What the window shows of the phone queues; a push is only worth it when this changes."""
+        return [(ph.fp, self._queue_of(ph)) for ph in self.phones.values()]
+
     def state(self) -> dict:
         return {"phones": [self._phone_state(p) for p in self.phones.values()],
                 "omarchy": dict(self.omarchy), "serving": self._serving_state(),
@@ -588,7 +592,8 @@ class Service:
                 if ph.name != peer["name"]:
                     ph.name, changed = peer["name"], True
                 ph.device = peer["device"]
-                ph.device_id = peer.get("device_id")
+                if ph.device_id != peer.get("device_id"):   # its line is another one now
+                    ph.device_id, changed = peer.get("device_id"), True
                 continue
             try:
                 session = self._session_factory(fp, peer["name"])
@@ -1677,12 +1682,15 @@ class Service:
             raise Fail(e.code, str(e))
 
     async def m_chat_cancel(self, params, writer):
-        """Stop the answer being written (the agent's process group is ended)."""
-        return {"cancelled": await self.chat.cancel()}
+        """Stop the answer being written (the agent's process group is ended); the chat's phone reservations end."""
+        r = {"cancelled": await self.chat.cancel()}
+        self._release_session(f"chat:{self.chat.conversation}")
+        return r
 
     async def m_chat_new(self, params, writer):
         """Start over: a running answer is stopped and the conversation forgotten."""
         await self.chat.cancel()
+        self._release_session(f"chat:{self.chat.conversation}")
         self.chat.new()
         await asyncio.to_thread(self.chat.agent)
         return self.chat.snapshot()
@@ -1729,8 +1737,10 @@ class Service:
         key, session, pid = self._who(params, writer)
         name = self._text(params, "name", required=False) or session
         self._queue_names.setdefault(key, self._text(params, "phone_name", required=False) or key)
+        before = self._queue_view()
         r = self.queue.claim(key, session, name, pid)
-        self._changed()
+        if self._queue_view() != before:
+            self._changed()
         return r
 
     async def m_queue_claim(self, params, writer):
@@ -1751,8 +1761,21 @@ class Service:
 
     async def m_queue_release(self, params, writer):
         key, session = self._text(params, "key"), self._text(params, "session")
+        before = self._queue_view()
         self.queue.release(key, session)
-        self._changed()
+        if self._queue_view() != before:
+            self._changed()
+        return {}
+
+    def _release_session(self, session: str) -> None:
+        before = self._queue_view()
+        self.queue.release_session(session)
+        if self._queue_view() != before:
+            self._changed()
+
+    async def m_queue_release_session(self, params, writer):
+        """Release one session on every phone (holder or waiter), e.g. when its chat ends."""
+        self._release_session(self._text(params, "session"))
         return {}
 
     async def m_queue_status(self, params, writer):
@@ -2012,7 +2035,7 @@ class Service:
                "phone.addresses": m_phone_addresses, "phone.addresses_set": m_phone_addresses_set,
                "app.serve": m_app_serve, "app.serve_stop": m_app_serve_stop,
                "queue.claim": m_queue_claim, "queue.touch": m_queue_touch,
-               "queue.release": m_queue_release, "queue.status": m_queue_status}
+               "queue.release": m_queue_release, "queue.release_session": m_queue_release_session, "queue.status": m_queue_status}
 
 
 # The window's drafts: kind -> (ops -> (the op that writes it, its arguments)); the busy entry

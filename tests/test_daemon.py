@@ -2885,15 +2885,15 @@ def test_touch_on_free_phone_claims_it(tmp_path):
 
 def test_touch_by_other_session_fails_not_holder_with_name_and_time(tmp_path):
     import time
+    WALL = 1_700_000_000.0
+    hhmm = time.strftime("%H:%M", time.localtime(WALL))
+
     async def body(svc, c):
         await c.call("queue.claim", key=DID, session="s1", name="one", phone_name="A", pid=os.getpid())
         r = await c.call("queue.touch", key=DID, session="s2", name="two", phone_name="A", pid=os.getpid())
-        hhmm = time.strftime("%H:%M")
         assert r["error"]["code"] == "not_holder"
-        assert r["error"]["message"].startswith("A is in use by one (since ")
-        assert r["error"]["message"].endswith("). phone_claim waits for it.")
-        assert hhmm[:2] in r["error"]["message"]
-    qrun(tmp_path, body)
+        assert r["error"]["message"] == f"A is in use by one (since {hhmm}). phone_claim waits for it."
+    qrun(tmp_path, body, queue=PhoneQueue(wall=lambda: WALL))
 
 
 def test_sweep_promotes_when_holder_pid_dies(tmp_path):
@@ -3001,3 +3001,83 @@ def test_queue_client_against_the_real_service_socket(tmp_path):
         assert st["phones"][0]["holder"]["name"] == "one" and st["phones"][0]["waiting"][0]["name"] == "two"
         await call(qc.release, DID, "s1")
     qrun(tmp_path, body)
+
+
+def test_release_session_frees_a_holder_and_a_waiter_on_every_phone(tmp_path):
+    async def body(svc, c):
+        for key in (DID, "other-phone"):
+            await c.call("queue.claim", key=key, session="s1", name="one", phone_name="A", pid=os.getpid())
+        await c.call("queue.claim", key=DID, session="s2", name="two", phone_name="A", pid=os.getpid())
+        await c.call("queue.claim", key="other-phone", session="s2", name="two", phone_name="A", pid=os.getpid())
+        await c.call("queue.claim", key=DID, session="s3", name="three", phone_name="A", pid=os.getpid())
+        assert (await c.call("queue.release_session", session="s2"))["result"] == {}
+        st = {p["key"]: p for p in (await c.call("queue.status"))["result"]["phones"]}
+        assert [w["name"] for w in st[DID]["waiting"]] == ["three"] and st[DID]["holder"]["name"] == "one"
+        assert st["other-phone"]["waiting"] == []
+        assert (await c.call("queue.release_session", session="s1"))["result"] == {}
+        st = {p["key"]: p for p in (await c.call("queue.status"))["result"]["phones"]}
+        assert st[DID]["holder"]["name"] == "three" and st["other-phone"]["holder"] is None
+    qrun(tmp_path, body)
+
+
+def test_chat_new_releases_its_claims(tmp_path):
+    async def body(svc, c):
+        sess = f"chat:{svc.chat.conversation}"
+        await c.call("queue.claim", key=DID, session=sess, name="chat", phone_name="A", pid=os.getpid())
+        await c.call("queue.claim", key=DID, session="s2", name="two", phone_name="A", pid=os.getpid())
+        assert (await c.call("queue.status"))["result"]["phones"][0]["holder"]["name"] == "chat"
+        await c.call("chat.new")
+        assert (await c.call("queue.status"))["result"]["phones"][0]["holder"]["name"] == "two"
+        assert svc.chat.conversation != sess.removeprefix("chat:")
+    qrun(tmp_path, body)
+
+
+def test_chat_cancel_releases_its_claims(tmp_path):
+    async def body(svc, c):
+        sess = f"chat:{svc.chat.conversation}"
+        await c.call("queue.claim", key=DID, session=sess, name="chat", phone_name="A", pid=os.getpid())
+        await c.call("chat.cancel")
+        assert (await c.call("queue.status"))["result"]["phones"][0]["holder"] is None
+    qrun(tmp_path, body)
+
+
+def _state_events(c):
+    return [m for m in c.lines if m.get("event") == "state"]
+
+
+def test_a_waiter_asking_again_pushes_no_state_event(tmp_path):
+    async def body(svc, c):
+        await c.call("queue.claim", key=DID, session="s1", name="one", phone_name="A", pid=os.getpid())
+        await c.call("queue.claim", key=DID, session="s2", name="two", phone_name="A", pid=os.getpid())
+        await c.call("subscribe")
+        await c.event(lambda st: True)
+        await asyncio.sleep(0.2)
+        c.lines.clear()
+        for _ in range(3):
+            await c.call("queue.claim", key=DID, session="s2", name="two", phone_name="A", pid=os.getpid())
+            await c.call("queue.claim", key=DID, session="s1", name="one", phone_name="A", pid=os.getpid())
+        await asyncio.sleep(0.2)
+        assert _state_events(c) == []
+        await c.call("queue.claim", key=DID, session="s3", name="three", phone_name="A", pid=os.getpid())
+        await c.event(lambda st: phone(st, "A")["queue"]["waiting"] == 2)
+    qrun(tmp_path, body)
+
+
+def test_a_phone_whose_device_id_changes_pushes_its_new_queue(tmp_path):
+    ids = {"id": DID}
+    peers = lambda: {fp_of("A"): {"name": "A", "device": "link:a", "device_id": ids["id"]}}  # noqa: E731
+    svc, _, _ = make(tmp_path, peers=peers)
+
+    async def go():
+        await svc.start()
+        try:
+            c = await connect(svc)
+            await c.call("queue.claim", key="new-id", session="s1", name="one", phone_name="A", pid=os.getpid())
+            await c.call("subscribe")
+            await c.event(lambda st: True)
+            ids["id"] = "new-id"
+            st = await c.event(lambda st: phone(st, "A")["queue"]["holder"] == "one")
+            assert st
+        finally:
+            await svc.stop()
+    run(go())

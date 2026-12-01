@@ -757,3 +757,24 @@ def test_the_cli_session_is_a_caller_only_inside_an_agent_session(monkeypatch):
     monkeypatch.delenv("CLAUDE_CODE_SESSION_ID")
     cli._state["s"] = None
     assert cli._session().caller is None
+
+
+def test_cli_claim_release_queue(monkeypatch):
+    calls = []
+
+    def fake(name):
+        def f(s, *a, **kw):
+            calls.append((name, a, kw))
+            return ops.Result(f"{name} done")
+        return f
+    monkeypatch.setattr(ops, "phone_claim", fake("claim"))
+    monkeypatch.setattr(ops, "phone_release", fake("release"))
+    monkeypatch.setattr(ops, "phone_queue", fake("queue"))
+    monkeypatch.setattr(cli, "_state", {"s": None})
+    r = CliRunner()
+    assert "claim done" in r.invoke(cli.app, ["claim"]).output
+    assert "claim done" in r.invoke(cli.app, ["claim", "--wait", "2"]).output
+    assert "release done" in r.invoke(cli.app, ["release"]).output
+    assert "queue done" in r.invoke(cli.app, ["queue"]).output
+    assert [c[2].get("wait_s") for c in calls if c[0] == "claim"] == [300, 120]
+    assert [c[0] for c in calls] == ["claim", "claim", "release", "queue"]

@@ -203,7 +203,7 @@ def fake_agent(bin_dir: Path, exe: str, lines, wait: float = 0, code: int = 0, s
 import json, os, sys, time
 data = sys.stdin.read() if not sys.stdin.isatty() else ""
 with open({str(log)!r}, "a") as f:
-    f.write(json.dumps({{"argv": sys.argv[1:], "stdin": data, "phone": os.environ.get("HOMALAWN_PHONE")}}) + "\\n")
+    f.write(json.dumps({{"argv": sys.argv[1:], "stdin": data, "phone": os.environ.get("HOMALAWN_PHONE"), "session": os.environ.get("HOMALAWN_SESSION"), "spid": os.environ.get("HOMALAWN_SESSION_PID")}}) + "\\n")
 for line in {[json.dumps(x) for x in lines]!r}:
     print(line, flush=True)
     time.sleep(0.01)
@@ -405,3 +405,21 @@ def test_a_real_claude_code_stream_reads_as_one_step_and_one_answer():
     assert c.messages[0]["text"] == "Read the home screen"
     assert c.messages[1]["text"].startswith("The dock") and "Chrome" in c.messages[1]["text"]
     assert c.messages[1]["text"] == lines[-1]["result"]       # what streamed is the whole answer
+
+
+def test_chat_child_env_names_chat_session_and_service_pid(tmp_path, bin_dir):
+    log = fake_agent(bin_dir, "claude", CLAUDE)
+    c, _ = make_chat(tmp_path)
+    first = c.conversation
+
+    async def go():
+        await c.send("hi", "ab12", name="Pixel")
+        await finished(c)
+        await c.send("again", "ab12", name="Pixel")
+        await finished(c)
+    asyncio.run(go())
+    one, two = calls(log)
+    assert one["session"] == f"chat:{first}" and one["spid"] == str(os.getpid())
+    assert two["session"] == one["session"]          # the id the agent hands back does not change it
+    c.new()
+    assert c.conversation != first

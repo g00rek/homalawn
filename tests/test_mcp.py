@@ -570,3 +570,29 @@ def test_serve_builds_its_session_with_an_mcp_caller(monkeypatch):
     monkeypatch.setattr(mcp_server, "build_server", lambda s: seen.setdefault("s", s) and type("S", (), {"run": lambda *a: None})())
     mcp_server.serve(None, None, None)
     assert seen["s"].caller.session == "abc"
+
+
+def test_mcp_lists_claim_release_queue_tools(paired):
+    async def go():
+        async with Client(build_server(ops.Session())) as c:
+            return {t.name: t for t in (await c.list_tools()).tools}
+    tools = asyncio.run(go())
+    assert {"phone_claim", "phone_release", "phone_queue"} <= set(tools)
+    assert list(tools["phone_claim"].input_schema["properties"]) == ["wait_minutes"]
+    assert tools["phone_claim"].input_schema["properties"]["wait_minutes"]["default"] == 5
+    assert tools["phone_release"].input_schema.get("properties", {}) == {}
+    assert tools["phone_queue"].annotations.read_only_hint is True
+    for n in ("phone_claim", "phone_release", "phone_queue"):
+        assert tools[n].description
+
+
+def test_phone_claim_passes_minutes_as_seconds(paired, monkeypatch):
+    seen = {}
+    monkeypatch.setattr(ops, "phone_claim", lambda s, wait_s=300, **kw: seen.setdefault("w", wait_s) and ops.Result("ok"))
+    assert "ok" in call(build_server(ops.Session()), "phone_claim", {"wait_minutes": 2}).content[0].text
+    assert seen["w"] == 120
+
+
+def test_mcp_instructions_mention_claim_and_release():
+    assert "phone_claim" in INSTRUCTIONS and "phone_release" in INSTRUCTIONS and "phone_busy" in INSTRUCTIONS
+    assert INSTRUCTIONS.index("phone_select") < INSTRUCTIONS.index("phone_claim")

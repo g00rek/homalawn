@@ -729,6 +729,29 @@ def screen_launch(package: str = typer.Argument(..., metavar="PACKAGE",
 
 
 @app.command()
+def claim(wait: int = typer.Option(5, "--wait", min=0, metavar="MINUTES",
+                                   help="How long to wait in line when another session is using the phone")):
+    """Reserve the phone for this session before a task on it.
+
+    When another session is using the phone this waits in line (and says who holds it) for up to
+    --wait minutes; run it again to keep your place. The reservation ends with `homalawn release`,
+    or after 10 minutes without an action."""
+    _show(_do(ops.phone_claim, wait_s=wait * 60))
+
+
+@app.command()
+def release():
+    """Give the phone back when your task on it is done, so the next session can use it."""
+    _show(_do(ops.phone_release))
+
+
+@app.command("queue")
+def queue_cmd():
+    """Show who is using each phone and who is waiting for it."""
+    _show(_do(ops.phone_queue))
+
+
+@app.command()
 def undo():
     """Undo the last change Homa Lawn made on this phone; repeat to go further back.
 

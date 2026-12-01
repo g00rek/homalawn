@@ -400,6 +400,7 @@ class Chat:
         self.session: str | None = None        # the agent's own conversation id
         self.session_agent: str | None = None  # which agent it belongs to
         self.phone: str | None = None          # the phone's name, as the window and the agent are told
+        self.conversation = uuid.uuid4().hex   # the chat's phone-queue identity: fixed per conversation
         self.running = False
         self.who: dict | None = None
         self._proc: asyncio.subprocess.Process | None = None
@@ -516,6 +517,7 @@ class Chat:
     def new(self) -> None:
         """Forget the conversation (a running answer is stopped first by the caller)."""
         self.messages, self.session, self.session_agent = [], None, None
+        self.conversation = uuid.uuid4().hex
         self._save()
         self.on_change()
 
@@ -580,7 +582,8 @@ class Chat:
             exe = shutil.which(argv[0])
             if not exe:
                 raise ChatError("not_installed", f"{spec.name} is not installed (not on PATH).")
-            child_env = {**os.environ}
+            child_env = {**os.environ, "HOMALAWN_SESSION": f"chat:{self.conversation}",
+                         "HOMALAWN_SESSION_PID": str(os.getpid())}
             if phone:
                 child_env["HOMALAWN_PHONE"] = phone
             self._proc = await asyncio.create_subprocess_exec(
