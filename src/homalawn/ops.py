@@ -11,6 +11,7 @@ import hashlib
 import json
 import subprocess
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from dataclasses import dataclass, field
 from typing import Any, Callable
@@ -18,6 +19,8 @@ from typing import Any, Callable
 from . import apps as apps_mod, config, env, icons as icons_mod, look as look_mod, prefs as prefs_mod, snapshots, \
     widgets as widgets_mod
 from .adb import AdbError, AdbTransport
+from .agentid import Caller
+from .queueclient import QueueClient, QueueDown, QueueError
 from .layout import _component
 from .session import DEFERRED_NOTE, HomeError, Launcher, LayoutInvalid, NotLoaded, parse_spec
 from .transport import NotSupported, ProviderError, Transport, TransportError
@@ -56,12 +59,32 @@ class Session:
     serial: str | None = None
     phone: str | None = None
     notify: Callable[[str], None] = lambda m: None
+    caller: Caller | None = None          # an agent session: its phone actions go through the phone queue
+    queue: QueueClient | None = None      # the service's queue; the real one when None and a caller is set
     _t: Transport | None = field(default=None, init=False, repr=False)
+    _open: int = field(default=0, init=False, repr=False)   # >0 inside `ungated()`
 
     def transport(self) -> Transport:
         if self._t is None:
             self._t = _choose(self)
+        if self.caller is not None and not self._open:
+            _gate(self, self._t)
         return self._t
+
+    @contextmanager
+    def ungated(self):
+        """Ops that only choose, show or reserve phones (phone_list, phone_select, phone_claim,
+        phone_release, phone_queue) take the transport inside this: they are not phone actions."""
+        self._open += 1
+        try:
+            yield
+        finally:
+            self._open -= 1
+
+    def _queue(self) -> QueueClient:
+        if self.queue is None:
+            self.queue = QueueClient()
+        return self.queue
 
     def launcher(self) -> Launcher:
         return Launcher(self.transport())
@@ -75,6 +98,38 @@ class Session:
         """Which phone a change goes to: "via link (Pixel 8)" / "via adb (emulator-5560)"."""
         t = self.transport()
         return f"via {t.name} ({t.label})"
+
+
+# -- the phone queue gate ------------------------------------------------------------------------
+QUEUE_DOWN = ("The Homa Lawn service is not running, so the phone cannot be reserved: start it with "
+              "`homalawn desktop install` (or `homalawn serve`).")
+
+
+def _device_key(t: Transport) -> str:
+    try:
+        key = t.device_id()
+    except AdbError:
+        key = None
+    if not key:
+        raise OpError(f"Cannot tell which phone {t.label} is, so it cannot be reserved: reconnect it with "
+                      "`homalawn setup`.")
+    return key
+
+
+def _queue_call(fn, *args, **kwargs):
+    try:
+        return fn(*args, **kwargs)
+    except QueueDown:
+        raise OpError(QUEUE_DOWN, code="queue_down")
+    except QueueError as e:
+        raise OpError(str(e), code="phone_busy" if e.code == "not_holder" else e.code)
+
+
+def _gate(s: Session, t: Transport) -> None:
+    """Every phone action of an agent session reserves the phone: free, it is claimed silently;
+    held by another session, the action fails naming the holder."""
+    c = s.caller
+    _queue_call(s._queue().touch, _device_key(t), c.session, c.name, t.label, c.pid)
 
 
 # -- which phone, and how ------------------------------------------------------------------------
@@ -444,11 +499,62 @@ def phone_select(s: Session, name: str) -> Result:
     s.reset()
     s.phone, s.via, s.serial = peer.fp, "link", None
     try:
-        s.transport()
+        with s.ungated():
+            s.transport()
     except OpError as e:
         return Result(f"Selected {peer.name}, but it does not answer now: {str(e).rstrip('.')}. Tools for the "
                       "phone fail until it is back.")
     return Result(f"Selected {peer.name}; it is connected.")
+
+
+NO_QUEUE = "Nothing to reserve: commands typed by you are never queued."
+
+
+def phone_claim(s: Session, wait_s: float = 300, poll_s: float = 3, sleep: Callable[[float], None] = time.sleep) -> Result:
+    """Reserve the phone for this session, waiting in its line up to `wait_s`."""
+    c = s.caller
+    if c is None:
+        return Result(NO_QUEUE)
+    with s.ungated():
+        t = s.transport()
+    key = _device_key(t)
+    deadline = time.monotonic() + wait_s
+    while True:
+        r = _queue_call(s._queue().claim, key, c.session, c.name, t.label, c.pid)
+        if r.get("held"):
+            return Result(f"{t.label} is yours until you call phone_release (or 10 minutes without an action).")
+        if time.monotonic() + poll_s > deadline:
+            return Result(f"Still waiting: place {r.get('place')}, {t.label} is in use by {r.get('holder')}. "
+                          "Call phone_claim again to keep your place.")
+        sleep(poll_s)
+
+
+def phone_release(s: Session) -> Result:
+    """Give the phone back to the line."""
+    c = s.caller
+    if c is None:
+        return Result(NO_QUEUE)
+    with s.ungated():
+        t = s.transport()
+    _queue_call(s._queue().release, _device_key(t), c.session)
+    return Result(f"Released {t.label}.")
+
+
+def phone_queue(s: Session) -> Result:
+    """Who holds each phone and who waits."""
+    rows = _queue_call(s._queue().status).get("phones", [])
+    if not rows:
+        return Result("No phone is reserved.", data=rows)
+    lines = []
+    for r in rows:
+        h = r.get("holder")
+        if not h:
+            lines.append(f"{r['phone']}: free")
+            continue
+        at = time.strftime("%H:%M", time.localtime(h["since"]))
+        waits = ", ".join(w["name"] for w in r.get("waiting", []))
+        lines.append(f"{r['phone']}: in use by {h['name']} since {at}" + (f"; waiting: {waits}" if waits else ""))
+    return Result(_lines(lines), data=rows)
 
 
 def status(s: Session) -> Result:

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import typer
 
-from . import config, env, ops
+from . import agentid, config, env, ops
 from .session import set_home_hint
 from .adb import AdbTransport
 from .link import addresses
@@ -69,14 +69,14 @@ def _main(ctx: typer.Context,
     old = _state.get("s")
     if old is not None:
         old.reset()
-    s = ops.Session(via=via, serial=serial, phone=phone, notify=_say_err)
+    s = ops.Session(via=via, serial=serial, phone=phone, notify=_say_err, caller=agentid.caller(mcp=False))
     _state["s"] = s
     ctx.call_on_close(s.reset)
 
 
 def _session() -> ops.Session:
     if _state["s"] is None:
-        _state["s"] = ops.Session(notify=_say_err)
+        _state["s"] = ops.Session(notify=_say_err, caller=agentid.caller(mcp=False))
     return _state["s"]
 
 
@@ -548,7 +548,7 @@ def update_cmd(apk: Path = typer.Option(None, "--apk", dir_okay=False,
         s = _session()
         if s.via == "adb":
             raise _fail("Updates go over the Homa Lawn link; for adb use `homalawn setup`.")
-        link = ops.Session(via="link", phone=phone or s.phone, notify=_say_err)
+        link = ops.Session(via="link", phone=phone or s.phone, notify=_say_err, caller=s.caller)
         try:
             update.send(typer.echo, link.transport(), path)
         finally:

@@ -300,3 +300,194 @@ def test_snapshot_list_names_paired_phones_and_gives_titles(snaps):
     lines = r.text.splitlines()
     assert "home-20261112-100000  Pixel  Home screen: 1 change" in lines
     assert "home-20261112-110000  cdcdcdcd  Home screen: 2 changes" in lines
+
+
+# -- the phone queue gate ------------------------------------------------------------------------
+from homalawn import agentid  # noqa: E402
+from homalawn.queueclient import QueueDown, QueueError  # noqa: E402
+
+ME = agentid.Caller(session="s-me", name="wallpaper-tab", pid=11)
+BUSY = "Pixel is in use by other-tab (since 14:02). phone_claim waits for it."
+
+
+class FakeQueue:
+    def __init__(self):
+        self.calls = []
+        self.touch_error = None
+        self.claims = []        # answers for successive claim calls
+        self.state = {"phones": []}
+
+    def touch(self, key, session, name=None, phone_name=None, pid=None):
+        self.calls.append(("touch", key, session, name, phone_name, pid))
+        if self.touch_error is not None:
+            raise self.touch_error
+        return {}
+
+    def claim(self, key, session, name, phone_name, pid=None):
+        self.calls.append(("claim", key, session, name, phone_name, pid))
+        return self.claims.pop(0)
+
+    def release(self, key, session):
+        self.calls.append(("release", key, session))
+        return {}
+
+    def status(self):
+        self.calls.append(("status",))
+        return self.state
+
+
+class FakeT:
+    name = "link"
+    label = "Pixel"
+
+    def __init__(self, device_id="dev-1"):
+        self._id = device_id
+
+    def device_id(self):
+        if isinstance(self._id, Exception):
+            raise self._id
+        return self._id
+
+
+def gated(queue, transport=None, caller=ME):
+    s = ops.Session(caller=caller, queue=queue)
+    s._t = transport if transport is not None else FakeT()
+    return s
+
+
+def test_no_caller_never_touches_queue():
+    q = FakeQueue()
+    s = gated(q, caller=None)
+    assert s.transport() is s._t
+    assert q.calls == []
+
+
+def test_caller_on_free_phone_claims_and_acts():
+    q = FakeQueue()
+    s = gated(q)
+    assert s.transport() is s._t
+    assert q.calls == [("touch", "dev-1", "s-me", "wallpaper-tab", "Pixel", 11)]
+
+
+def test_every_op_touches_even_with_a_cached_transport():
+    q = FakeQueue()
+    s = gated(q)
+    s.transport()
+    s.transport()
+    assert [c[0] for c in q.calls] == ["touch", "touch"]
+
+
+def test_caller_on_held_phone_fails_phone_busy_naming_holder():
+    q = FakeQueue()
+    q.touch_error = QueueError("not_holder", BUSY)
+    with pytest.raises(ops.OpError) as e:
+        gated(q).transport()
+    assert str(e.value) == BUSY and e.value.code == "phone_busy"
+
+
+def test_adb_fallback_is_gated_on_same_device_id(paired, monkeypatch):
+    from homalawn.link import identity
+    from homalawn.link.identity import Peer
+    identity.save_peer(Peer(fp=paired.fp, name="Pixel", hosts=[paired.addr], device_id="same-id"))
+    monkeypatch.setattr(ops, "AdbTransport", lambda serial: FakeT("same-id"))
+    q = FakeQueue()
+    ops.Session(via="link", caller=ME, queue=q).transport()
+    ops.Session(via="adb", serial="emu-2", caller=ME, queue=q).transport()
+    assert [c[1] for c in q.calls] == ["same-id", "same-id"]
+
+
+@pytest.mark.parametrize("bad", [None, ops.AdbError("device offline")])
+def test_missing_device_id_refuses(bad):
+    q = FakeQueue()
+    with pytest.raises(ops.OpError, match=r"Cannot tell which phone Pixel is, so it cannot be reserved"):
+        gated(q, FakeT(bad)).transport()
+    assert q.calls == []
+
+
+def test_service_down_queue_down():
+    q = FakeQueue()
+    q.touch_error = QueueDown("gone")
+    with pytest.raises(ops.OpError) as e:
+        gated(q).transport()
+    assert e.value.code == "queue_down"
+    assert str(e.value) == ("The Homa Lawn service is not running, so the phone cannot be reserved: start it with "
+                            "`homalawn desktop install` (or `homalawn serve`).")
+
+
+def test_other_service_errors_pass_through_with_their_code():
+    q = FakeQueue()
+    q.touch_error = QueueError("invalid", "key must be text.")
+    with pytest.raises(ops.OpError) as e:
+        gated(q).transport()
+    assert e.value.code == "invalid"
+
+
+def test_phone_list_and_select_not_gated(paired):
+    from homalawn.link import identity
+    from homalawn.link.identity import Peer
+    identity.save_peer(Peer(fp=paired.fp, name="Pixel", hosts=[paired.addr], device_id="dev-9"))
+    q = FakeQueue()
+    s = ops.Session(caller=ME, queue=q)
+    ops.phone_list(s)
+    ops.phone_select(s, "Pixel")
+    assert q.calls == []
+    s.transport()   # an op after the select is gated
+    assert [c[0] for c in q.calls] == ["touch"]
+
+
+def test_phone_claim_waits_until_release():
+    q = FakeQueue()
+    q.claims = [{"held": False, "holder": "other-tab", "since": 0, "place": 1, "ahead": []},
+                {"held": False, "holder": "other-tab", "since": 0, "place": 1, "ahead": []},
+                {"held": True}]
+    slept = []
+    r = ops.phone_claim(gated(q), wait_s=300, poll_s=3, sleep=slept.append)
+    assert r.text == "Pixel is yours until you call phone_release (or 10 minutes without an action)."
+    assert slept == [3, 3]
+    assert [c[0] for c in q.calls] == ["claim"] * 3
+    assert q.calls[0] == ("claim", "dev-1", "s-me", "wallpaper-tab", "Pixel", 11)
+
+
+def test_phone_claim_returns_place_after_wait_runs_out(monkeypatch):
+    q = FakeQueue()
+    q.claims = [{"held": False, "holder": "other-tab", "since": 0, "place": 2, "ahead": ["x"]}] * 50
+    clock = {"t": 0.0}
+    monkeypatch.setattr(ops.time, "monotonic", lambda: clock["t"])
+
+    def sleep(n):
+        clock["t"] += n
+    r = ops.phone_claim(gated(q), wait_s=10, poll_s=3, sleep=sleep)
+    assert r.text == ("Still waiting: place 2, Pixel is in use by other-tab. "
+                      "Call phone_claim again to keep your place.")
+    assert len(q.calls) == 4
+
+
+def test_phone_claim_without_a_caller_says_nothing_to_reserve():
+    q = FakeQueue()
+    r = ops.phone_claim(gated(q, caller=None))
+    assert r.text == "Nothing to reserve: commands typed by you are never queued."
+    assert q.calls == []
+
+
+def test_phone_release_and_queue():
+    q = FakeQueue()
+    s = gated(q)
+    assert ops.phone_release(s).text == "Released Pixel."
+    assert q.calls == [("release", "dev-1", "s-me")]
+    q.state = {"phones": [
+        {"key": "a", "phone": "Pixel", "holder": None, "waiting": []},
+        {"key": "b", "phone": "Fold", "holder": {"name": "tab-1", "since": 0}, "waiting": [{"name": "x", "since": 0}, {"name": "y", "since": 0}]}]}
+    lines = ops.phone_queue(s).text.splitlines()
+    import time as _t
+    at = _t.strftime("%H:%M", _t.localtime(0))
+    assert lines == ["Pixel: free", f"Fold: in use by tab-1 since {at}; waiting: x, y"]
+    assert [c[0] for c in q.calls] == ["release", "status"]
+
+
+def test_phone_claim_service_down_is_queue_down():
+    class Down(FakeQueue):
+        def claim(self, *a, **k):
+            raise QueueDown("x")
+    with pytest.raises(ops.OpError) as e:
+        ops.phone_claim(gated(Down()))
+    assert e.value.code == "queue_down"

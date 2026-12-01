@@ -747,3 +747,13 @@ def test_addresses_list_in_dial_order_and_survives_an_odd_last_ok(paired):
     rows = [l.split("  ")[0] for l in r.output.splitlines()[1:5]]
     assert rows == ["not a host!", "192.168.1.20", "b-host", "100.70.1.2"]
     assert "Only added addresses can be removed" in r.output
+
+
+def test_the_cli_session_is_a_caller_only_inside_an_agent_session(monkeypatch):
+    from homalawn import cli
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "abc")
+    cli._state["s"] = None
+    assert cli._session().caller.session == "abc"
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID")
+    cli._state["s"] = None
+    assert cli._session().caller is None

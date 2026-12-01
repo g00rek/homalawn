@@ -24,7 +24,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from . import ops, recipes, snapshots
+from . import agentid, ops, recipes, snapshots
 from . import screen as screen_mod
 from .transport import TransportError
 
@@ -236,6 +236,21 @@ def build_server(session: ops.Session) -> MCPServer:
         return run(lambda _: ops.phone_select(session, name))
 
     # -- reads -----------------------------------------------------------------------------------
+    @tool(SAVE)
+    def phone_claim() -> str:
+        """Reserve the phone for this session and wait in its line (up to 5 minutes) when another session is using it. Every phone tool reserves a free phone by itself and fails while another session holds it; call this to wait for your turn. Call it again to keep your place."""  # noqa: E501
+        return run(lambda _: ops.phone_claim(session))
+
+    @tool(SAVE)
+    def phone_release() -> str:
+        """Give the phone back to the line when you are done with it, so the next session can use it at once."""
+        return run(lambda _: ops.phone_release(session))
+
+    @tool(RO)
+    def phone_queue() -> str:
+        """Show who is using each phone and who is waiting for it."""
+        return run(lambda _: ops.phone_queue(session))
+
     @tool(RO)
     def phone_status() -> str:
         """Show how the phone is reached and whether Homa Lawn answers."""
@@ -449,7 +464,8 @@ def serve(via: str | None, serial: str | None, phone: str | None) -> None:
     """Run the tool server on stdio until the client closes it. stdout carries only the protocol."""
     logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="homalawn mcp: %(levelname)s %(message)s")
     snapshots.ORIGIN = "agent"   # the window's Agents page lists what agents changed
-    session = ops.Session(via=via, serial=serial, phone=phone, notify=lambda m: log.info("%s", m))
+    session = ops.Session(via=via, serial=serial, phone=phone, notify=lambda m: log.info("%s", m),
+                          caller=agentid.caller(mcp=True))
     try:
         build_server(session).run("stdio")
     finally:
