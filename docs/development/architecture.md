@@ -121,6 +121,17 @@ Methods: `subscribe`, `phones`, `service.info`, `phone.info`, `phone.unpair`, `p
 `app.serve_stop`, `agents.status`, `agents.connect`, `agents.changes`, `recipes.list`,
 `chat.history`, `chat.send`, `chat.cancel`, `chat.new`.
 
+**The phone queue.** The service keeps one in-memory FIFO queue per phone (`phonequeue.py`),
+keyed by the phone's stable device id, through the methods `queue.claim`, `queue.touch`,
+`queue.release`, `queue.release_session` and `queue.status`. A holder is freed when its process is gone (the caller's
+`HOMALAWN_SESSION_PID`, else the nearest `claude` ancestor of the connection, else the connecting process) or after 10 idle minutes; a waiter that stops asking is
+dropped. Callers pass one gate: `ops._gate` runs before every phone action of an agent session and
+touches the queue (free, it claims; held by another, it fails `phone_busy`); `phone_claim`,
+`phone_release` and `phone_queue` are the explicit calls. A caller with no agent session (a person at
+the keyboard) skips the gate, and a stopped service gives `queue_down`. `setup.py` and the window's
+Agents chat (`chat.py`, one identity per conversation) go through the same queue. The queue is part
+of the state the window receives, which is how the Overview shows **In use**.
+
 Recent additions the window relies on:
 
 - **Per phone, in the state**: `permissions` (passed through from the phone's `launcher.ping`;

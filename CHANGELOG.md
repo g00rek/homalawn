@@ -26,6 +26,20 @@ numbered by build (`build-<N>`); each desktop release names the phone build it w
 
 ### Command line and agents
 
+- **One queue per phone for agents.** An agent session reserves a phone for a task with `claim`
+  (`phone_claim`; waits in line, default 5 minutes, and says who holds the phone), gives it back with
+  `release` (`phone_release`), and `queue` (`phone_queue`) shows who holds each phone. Any phone
+  action by an agent on a free phone reserves it by itself; on a phone another session holds it
+  fails with `phone_busy` and names the holder. A reservation frees itself when its session ends or
+  after 10 minutes without an action. Commands you type yourself are never queued. The service must
+  be running, else the action stops with `queue_down`. `homalawn setup` run by an agent reserves
+  the phone too.
+- `share FILE --app PACKAGE` (`phone_share`): put a video or picture into the phone's gallery and
+  open an app's share screen with it. Big files go in 8 MiB pieces. Needs the next phone app release
+  (patch 0039).
+- `install APK` (`phone_install`): install a test app over the phone's own adb connection, matched
+  by the phone's identity, never on another phone.
+
 - A wallpaper that cannot be saved first no longer stops a change. A look, `wallpaper`, `undo` and
   `snapshot restore` replace it anyway, keep whatever part could be saved, and add one line:
   "The previous wallpaper could not be saved, so undo will not bring it back." Nothing asks and
@@ -40,6 +54,9 @@ numbered by build (`build-<N>`); each desktop release names the phone build it w
   its next reinstall is caught too. Duplicates made before this change stay until unpaired.
 
 ### Desktop window
+
+- The Overview shows **In use** on a phone an agent session holds, with who holds it and how many
+  wait.
 
 - Wallpaper & style no longer asks **Replace current wallpaper?**: Apply goes ahead when the current
   wallpaper cannot be saved, and the result carries the one line saying undo will not bring it back.

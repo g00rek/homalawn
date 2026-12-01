@@ -63,6 +63,9 @@ the one you mean. `HOMALAWN_PHONE` and `HOMALAWN_SERIAL` work as for the command
 | `phone_pref_set` | set a launcher setting |
 | `phone_wallpaper` | set the home, lock or both wallpapers from an image file on this computer |
 | `phone_snapshot_save` / `phone_snapshot_restore` | save the home screen under a name / restore a point in History |
+| `phone_claim` / `phone_release` / `phone_queue` | reserve the phone for this session (waits in line) / give it back / who holds each phone and who waits |
+| `phone_share` | put a video or picture into an app's share screen on the phone |
+| `phone_install` | install an APK on the phone over adb (for testing apps) |
 | `phone_undo` | undo the last change on this phone; repeat to go further back |
 | `screen_status` | is screen control on? |
 | `screen_tree` | what is on the screen: items with ids (`n12`) and center points |
@@ -73,6 +76,47 @@ the one you mean. `HOMALAWN_PHONE` and `HOMALAWN_SERIAL` work as for the command
 | `screen_launch` | open an app by package name |
 | `screen_shot` | a screenshot through screen control (any app), saved and returned like `phone_screenshot` |
 | `recipe_list` / `recipe_get` | the recipes for jobs inside other apps / one recipe in full |
+
+## Sharing the phone: the queue
+
+Several agent sessions can work on the same computer, and a phone can only do one job at a time. So
+the Homa Lawn service keeps one queue for each phone.
+
+- **Reserve it for a task.** `phone_claim` (command `homalawn claim [--wait MINUTES]`) reserves the
+  selected phone for the session. If another session has it, the call waits in line, says its place
+  and who holds the phone, and gives up after `--wait` minutes (default 5). Call it again to keep your
+  place. `phone_release` (`homalawn release`) gives the phone back when the task is done.
+  `phone_queue` (`homalawn queue`) shows who holds each phone and who waits.
+- **It also happens by itself.** Any phone action by an agent on a free phone reserves it. On a phone
+  another session holds, the action fails with `phone_busy` and names the holder: the name of its
+  Herdr tab, or its folder. The agent is told to call `phone_claim` and never to work around it.
+- **It frees itself.** The reservation ends when the holding session's process ends, or after 10
+  minutes without an action.
+- **Your own commands are never queued.** A command you type yourself, with no agent session behind
+  it, goes straight to the phone. The window's Agents chat queues like any other session.
+- **The service must be running** (`homalawn desktop install`, or `homalawn serve`). Without it an
+  agent's phone action stops with `queue_down`. `homalawn setup` run by an agent reserves the phone
+  for the run.
+
+The window's **Overview** shows **In use** on a phone that is held, with who holds it and how many
+wait.
+
+## Sharing a video or picture
+
+`phone_share` (`homalawn share FILE --app PACKAGE [--text TEXT]`) takes a video or picture file on
+this computer, puts it into the phone's gallery (Movies/Homa Lawn for a video, Pictures/Homa Lawn for
+a picture) and opens that app's share screen with it, for example `--app com.instagram.android`.
+`--text` goes along as the shared text. You finish the post in the app. A big file goes over the
+link in pieces of 8 MiB. It needs a phone app with this feature (the next release); an older app
+says it is too old and nothing is copied. If the app is not on the phone or takes no such file, it
+says so.
+
+## Installing a test app
+
+`phone_install` (`homalawn install APK`) installs an APK on the phone over the phone's own adb
+connection from this computer. The adb device is matched to the phone by its identity, so it never
+lands on another phone. If that phone is not on adb from this computer, it says to connect it with
+`homalawn connect` first.
 
 ## Safety rules
 

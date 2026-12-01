@@ -105,7 +105,10 @@ Launcher home screen onto the phone), and `screen …` to read and operate any a
 **With an AI agent**: `homalawn mcp` gives a coding agent (Claude Code, Codex, Gemini and others)
 typed tools for the home screen and, if you switch on **Screen control** on the phone, for any app's
 screen. Every change is saved first and can be undone; the agent is told to leave passwords,
-payments, installs and permission buttons to you. See [Agents](docs/guide/agents-mcp.md).
+payments, installs and permission buttons to you. Several agent sessions can share one phone: each
+reserves it for a task and the others wait in line, and the window shows who has it. An agent can
+also put a video or picture into an app's share screen on the phone, or install a test app over
+adb. See [Agents](docs/guide/agents-mcp.md).
 
 ## Requirements
 

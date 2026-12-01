@@ -113,6 +113,19 @@ Points are in screen pixels.
 | `screen launch PACKAGE` | `homalawn screen launch com.android.settings` |
 | `screen shot [FILE]` / `screenshot [FILE]` | Save a screenshot (the two are the same; `screenshot` also works over adb). Default: `~/Pictures/homalawn-…png`. |
 
+### Sharing the phone, files and test apps
+
+An agent session reserves a phone for a task; the commands you type yourself are never queued. See
+[agents-mcp.md](agents-mcp.md#sharing-the-phone-the-queue).
+
+| Command | What it does |
+|---|---|
+| `claim [--wait MINUTES]` | Reserve the phone for this session. When another session has it, waits in line (default 5 minutes), says its place and who holds the phone. The reservation ends with `release`, or after 10 minutes without an action. |
+| `release` | Give the phone back so the next session can use it. |
+| `queue` | Show who is using each phone and who is waiting. |
+| `share FILE --app PACKAGE [--text TEXT]` | `homalawn share ~/Videos/clip.mp4 --app com.instagram.android`: put a video or picture into the phone's gallery and open that app's share screen with it. Needs a phone app with this feature (the next release). |
+| `install APK` | `homalawn install app-debug.apk`: install a test app over the phone's own adb connection; without adb for that phone it says to run `connect`. |
+
 ### Desktop and agents
 
 | Command | What it does |
