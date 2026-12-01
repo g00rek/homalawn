@@ -563,23 +563,53 @@ def test_install_failure_carries_adbs_message(monkeypatch, tmp_path):
         ops.install(gated(FakeQueue()), str(apk))
 
 
-class FakeShareT(FakeT):
-    """A phone that stages files and answers launcher.share (or fails it with `error`)."""
+SHARED = {"uri": "content://media/external/video/media/7"}
 
-    def __init__(self, error=None):
+
+class FakeShareT(FakeT):
+    """A phone over adb: stages files whole and answers launcher.share (or fails the real share
+    with `error`; `old`: a build without launcher.share)."""
+    name = "adb"
+
+    def __init__(self, error=None, old=False):
         super().__init__()
         self.sent = []
         self.error = error
+        self.old = old
 
     def write_private(self, name, data):
         self.sent.append(("write_private", name, data))
         return f"/data/user/0/app.homalawn/files/omalawn/{name}"
 
     def call(self, method, params=None):
+        from homalawn.transport import ProviderError
         self.sent.append(("call", method, params))
+        if self.old:
+            raise ProviderError(f"unknown method {method}", code="unknown_method")
+        if params == {"check": True}:
+            return {"ok": True}
         if self.error is not None:
             raise self.error
-        return {"uri": "content://media/external/video/media/7"}
+        return SHARED
+
+
+class FakeShareLink(FakeShareT):
+    """A phone over the link: the file arrives in launcher.share_chunk pieces."""
+    name = "link"
+
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.pieces = []
+        self.got = bytearray()
+
+    def write_private(self, name, data):
+        raise AssertionError("over the link a share is sent in pieces")
+
+    def request(self, method, params=None, blob=None):
+        assert method == "launcher.share_chunk" and params["offset"] == len(self.got)
+        self.pieces.append(len(blob))
+        self.got += blob
+        return {"path": f"/data/user/0/app.homalawn/files/omalawn/{params['name']}", "received": len(self.got)}, None
 
 
 def test_share_stages_then_calls_launcher_share(tmp_path):
@@ -587,14 +617,50 @@ def test_share_stages_then_calls_launcher_share(tmp_path):
     clip.write_bytes(b"\x00\x00\x00\x18ftypmp42")
     t, q = FakeShareT(), FakeQueue()
     r = ops.share(gated(q, t), str(clip), "com.instagram.android", text="Hello #film")
-    (w, name, data), (c, method, params) = t.sent
+    check, (w, name, data), (c, method, params) = t.sent
+    assert check == ("call", "launcher.share", {"check": True})   # asked before any bytes go
     assert w == "write_private" and data == clip.read_bytes() and name.endswith(".mp4")
     assert c == "call" and method == "launcher.share"
     assert params == {"path": f"/data/user/0/app.homalawn/files/omalawn/{name}", "mime": "video/mp4",
-                      "package": "com.instagram.android", "text": "Hello #film"}
+                      "package": "com.instagram.android", "text": "Hello #film", "name": "Film 1.mp4"}
     assert r.text == "Opened com.instagram.android's share screen with Film 1.mp4 on Pixel."
-    assert r.data == {"uri": "content://media/external/video/media/7"}
+    assert r.data == SHARED
     assert q.calls and q.calls[0][0] == "touch"   # a phone action: it reserves the phone
+
+
+def test_share_over_link_sends_pieces_of_at_most_8_mib_never_reading_whole(tmp_path, monkeypatch):
+    from pathlib import Path
+    big = tmp_path / "film.mp4"
+    data = bytes(range(256)) * ((2 * (8 << 20) + 5) // 256) + b"tail!"
+    big.write_bytes(data)
+
+    def whole(self):
+        raise AssertionError("read whole")
+    monkeypatch.setattr(Path, "read_bytes", whole)
+    t = FakeShareLink()
+    r = ops.share(gated(FakeQueue(), t), str(big), "com.zhiliaoapp.musically")
+    assert t.pieces == [8 << 20, 8 << 20, len(data) - (16 << 20)] and bytes(t.got) == data
+    (_, _, check), (_, _, params) = t.sent
+    assert check == {"check": True} and params["path"].endswith(".mp4") and params["name"] == "film.mp4"
+    assert r.data == SHARED
+
+
+def test_share_over_link_resumes_where_the_phone_says(tmp_path):
+    from homalawn.transport import ProviderError
+    f = tmp_path / "a.png"
+    f.write_bytes(b"0123456789")
+
+    class Lossy(FakeShareLink):
+        refused = False
+
+        def request(self, method, params=None, blob=None):
+            if params["offset"] == 4 and not self.refused:
+                self.refused, self.got = True, self.got[:2]   # the phone kept only 2 bytes
+                raise ProviderError("bad_offset: send from 2", code="bad_offset", data={"expected": 2})
+            return super().request(method, params, blob)
+    t = Lossy()
+    ops.share(gated(FakeQueue(), t), str(f), "com.x", chunk=4)
+    assert bytes(t.got) == b"0123456789" and t.pieces == [4, 4, 4]
 
 
 def test_share_sends_no_text_when_none_given(tmp_path):
@@ -602,7 +668,7 @@ def test_share_sends_no_text_when_none_given(tmp_path):
     pic.write_bytes(b"\x89PNG")
     t = FakeShareT()
     ops.share(gated(FakeQueue(), t), str(pic), "com.zhiliaoapp.musically")
-    params = t.sent[1][2]
+    params = t.sent[-1][2]
     assert params["mime"] == "image/png" and "text" not in params
 
 
@@ -615,14 +681,16 @@ def test_share_rejects_other_types(tmp_path):
     assert t.sent == []
 
 
-def test_share_on_old_build_says_update(tmp_path):
-    from homalawn.transport import ProviderError
+@pytest.mark.parametrize("cls", [FakeShareT, FakeShareLink])
+def test_share_on_old_build_says_update(tmp_path, cls):
     clip = tmp_path / "a.mp4"
     clip.write_bytes(b"x")
-    t = FakeShareT(ProviderError("unknown method launcher.share", code="unknown_method"))
+    t = cls(old=True)
     with pytest.raises(ops.OpError) as e:
         ops.share(gated(FakeQueue(), t), str(clip), "com.instagram.android")
     assert str(e.value) == "Homa Lawn on Pixel is too old to share files; update it (`homalawn update`)."
+    assert t.sent == [("call", "launcher.share", {"check": True})]   # nothing was copied
+    assert getattr(t, "pieces", []) == []
 
 
 def test_share_no_app_names_package(tmp_path):

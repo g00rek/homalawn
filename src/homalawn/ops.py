@@ -1168,12 +1168,42 @@ def install(s: Session, apk: str) -> Result:
 
 
 SHARE_KINDS = {"video": "video", "image": "picture"}
+SHARE_CHUNK = 8 << 20      # one launcher.share_chunk piece, as app updates send them
+SHARE_STALLS = 3           # bad_offset answers in a row without progress before giving up
 
 
-def share(s: Session, path: str, package: str, text: str | None = None) -> Result:
+def _stage_in_pieces(t: Transport, name: str, p: Path, chunk: int) -> str:
+    """Send `p` over the link in launcher.share_chunk pieces of at most `chunk` bytes, read from disk
+    piece by piece; the phone answers bad_offset (with `expected`) when it holds less than was sent,
+    and the sending continues from there. Returns the staged file's path on the phone."""
+    size = p.stat().st_size
+    offset, best, stalls, path = 0, 0, 0, None
+    with p.open("rb") as f:
+        while path is None or offset < size:
+            f.seek(offset)
+            piece = f.read(chunk)
+            try:
+                r, _ = t.request("launcher.share_chunk", {"name": name, "offset": offset}, piece)
+            except ProviderError as e:
+                exp = e.data.get("expected")
+                if e.code != "bad_offset" or not isinstance(exp, int) or not 0 <= exp <= size:
+                    raise
+                stalls = stalls + 1 if exp <= best else 0
+                if stalls > SHARE_STALLS:
+                    raise OpError(f"{t.label} keeps losing {p.name} in the middle; share it again.")
+                best, offset = max(best, exp), exp
+                continue
+            path, offset = r["path"], int(r.get("received", offset + len(piece)))
+            best = max(best, offset)
+    return path
+
+
+def share(s: Session, path: str, package: str, text: str | None = None, chunk: int = SHARE_CHUNK) -> Result:
     """Open `package`'s share screen on the phone with a video or picture from this computer (patch
-    0039, `launcher.share`): the file is staged in Homa Lawn's private folder, which the phone puts in
-    the gallery as Homa Lawn's own entry and hands to the app. `text` goes along as the shared text."""
+    0039, `launcher.share`): the file is staged in Homa Lawn's private folder (over the link in pieces
+    of at most 8 MiB, so a film of any size goes; over adb in one), which the phone puts in the
+    gallery as Homa Lawn's own entry under the file's name and hands to the app. `text` goes along as
+    the shared text. The phone is asked first whether it can share, so an old build copies nothing."""
     p = Path(path).expanduser()
     if not p.is_file():
         raise OpError(f"{path} is not a file.")
@@ -1183,13 +1213,16 @@ def share(s: Session, path: str, package: str, text: str | None = None) -> Resul
                       "image files, known by their extension).")
     t = s.transport()
     ext = p.suffix.lower() if re.fullmatch(r"\.[a-z0-9]{1,10}", p.suffix.lower()) else ""
-    params = {"mime": mime, "package": package}
+    name = f"share-{uuid.uuid4().hex[:16]}{ext}"
+    params = {"mime": mime, "package": package, "name": p.name}
     if text is not None:
         params["text"] = text
 
     def go():
-        staged = t.write_private(f"share-{uuid.uuid4().hex[:16]}{ext}", p.read_bytes())
         try:
+            t.call("launcher.share", {"check": True})
+            staged = (_stage_in_pieces(t, name, p, chunk) if t.name == "link"
+                      else t.write_private(name, p.read_bytes()))
             return t.call("launcher.share", {"path": staged, **params})
         except ProviderError as e:
             if e.code == "unknown_method":

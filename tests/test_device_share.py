@@ -30,6 +30,18 @@ def clip(tmp_path):
     return out
 
 
+@pytest.fixture
+def film(tmp_path):
+    """A real mp4 over the link's 32 MiB blob (random noise does not compress): about 37 MB."""
+    ffmpeg = shutil.which("ffmpeg") or pytest.skip("no ffmpeg to make the test video")
+    out = tmp_path / "big film.mp4"
+    subprocess.run([ffmpeg, "-loglevel", "error", "-f", "lavfi", "-i",
+                    "nullsrc=s=640x480:r=25,geq=random(1)*255:128:128", "-t", "4", "-c:v", "mpeg4",
+                    "-q:v", "1", "-pix_fmt", "yuv420p", str(out)], check=True)
+    assert out.stat().st_size > 32 << 20
+    return out
+
+
 def _top_package(d) -> str | None:
     dump = d.shell("dumpsys", "activity", "activities")
     m = re.search(r"topResumedActivity=ActivityRecord\{\S+ \S+ ([\w.]+)/", dump)
@@ -43,7 +55,7 @@ def _session(t):
     return s
 
 
-def test_share_opens_the_apps_share_screen(link_transport, d, clip):
+def _share_and_check(link_transport, d, f):
     from homalawn import ops
     pkg = d.package
     if TARGET not in d.shell("pm", "list", "packages", TARGET):
@@ -52,9 +64,9 @@ def test_share_opens_the_apps_share_screen(link_transport, d, clip):
     d.shell("input", "keyevent", "KEYCODE_HOME")
     uri = None
     try:
-        r = ops.share(_session(link_transport), str(clip), TARGET, text="Homa Lawn share test")
+        r = ops.share(_session(link_transport), str(f), TARGET, text="Homa Lawn share test")
         uri = r.data["uri"]
-        assert r.text == f"Opened {TARGET}'s share screen with share test.mp4 on {link_transport.label}."
+        assert r.text == f"Opened {TARGET}'s share screen with {f.name} on {link_transport.label}."
         assert uri.startswith("content://media/")
         top = None
         for _ in range(40):
@@ -63,6 +75,9 @@ def test_share_opens_the_apps_share_screen(link_transport, d, clip):
                 break
             time.sleep(0.25)
         assert top == TARGET
+        row = d.shell("content", "query", "--uri", uri, "--projection", "_display_name:_size:relative_path")
+        assert f"_display_name={f.name}" in row and f"_size={f.stat().st_size}" in row
+        assert "relative_path=Movies/Homa Lawn/" in row
         staged = d.shell("run-as", pkg, "ls", "files/omalawn")
         assert "share-" not in staged   # the staged copy is gone
         assert crash_log(d) == ""
@@ -71,6 +86,14 @@ def test_share_opens_the_apps_share_screen(link_transport, d, clip):
         d.shell("input", "keyevent", "KEYCODE_HOME")
         if uri:
             d.shell("content", "delete", "--uri", uri)
+
+
+def test_share_opens_the_apps_share_screen(link_transport, d, clip):
+    _share_and_check(link_transport, d, clip)
+
+
+def test_share_a_film_over_32_mib_goes_in_pieces(link_transport, d, film):
+    _share_and_check(link_transport, d, film)
 
 
 def test_share_to_an_app_that_takes_no_video_says_no_app(link_transport, d, clip):

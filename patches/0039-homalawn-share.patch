@@ -1,43 +1,52 @@
-From cefd7e4d891571ff3a93694a90ac9c63e230da3d Mon Sep 17 00:00:00 2001
+From 70e90176d2fbf054d67f1420cdf6eedd8ae4aafc Mon Sep 17 00:00:00 2001
 From: g00rek <76205606+g00rek@users.noreply.github.com>
 Date: Tue, 1 Dec 2026 11:18:46 +0100
 Subject: [PATCH] Homa Lawn: share a video or picture from the computer into an
  app (patch 0039)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
 
 Agent sessions publishing a film (Instagram, TikTok) pushed files with adb and fired share
-intents by hand. launcher.share {path, mime, package, text?} takes a file staged with
-launcher.stage_file (only one in Homa Lawn's private folder: bad_path otherwise), puts it in the
-gallery as Homa Lawn's own entry (video/* in Movies/Homa Lawn, image/* in Pictures/Homa Lawn,
-pending while copied; anything else bad_type), deletes the staged copy, and opens the package's
+intents by hand. launcher.share {path, mime, package, text?, name?} takes a file staged in Homa
+Lawn's private folder (bad_path otherwise), puts it in the gallery as Homa Lawn's own entry named
+after the computer's file (video/* in Movies/Homa Lawn, image/* in Pictures/Homa Lawn, pending
+while copied; anything else bad_type), deletes the staged copy, and opens the package's
 ACTION_SEND screen with the content URI (EXTRA_STREAM, read grant) and the text (EXTRA_TEXT).
 Homa Lawn is the default home app, which Android lets start activities while another app is in
-front. A package that is missing or takes no share of that type answers no_app, and the gallery
-entry is removed again. Answers {uri}.
+front. A package that is missing or takes no share of that type answers no_app; any other
+failure after the gallery entry was made removes it again. Answers {uri}.
+
+Films are often over the link's 32 MiB blob: launcher.share_chunk {name, offset} appends pieces
+of at most 8 MiB to files/omalawn/share-…, bad_offset with expected when out of step.
+launcher.share {check: true} answers {ok: true}, so a computer learns before sending any bytes
+whether the phone can share.
 ---
- .../app/lawnchair/omalawn/OmalawnCommands.kt  |   1 +
- lawnchair/src/app/lawnchair/omalawn/Share.kt  | 100 ++++++++++++++++++
- .../app/lawnchair/omalawn/link/LinkServer.kt  |   1 +
- 3 files changed, 102 insertions(+)
+ .../app/lawnchair/omalawn/OmalawnCommands.kt  |   2 +
+ lawnchair/src/app/lawnchair/omalawn/Share.kt  | 167 ++++++++++++++++++
+ .../app/lawnchair/omalawn/link/LinkServer.kt  |   2 +
+ 3 files changed, 171 insertions(+)
  create mode 100644 lawnchair/src/app/lawnchair/omalawn/Share.kt
 
 diff --git a/lawnchair/src/app/lawnchair/omalawn/OmalawnCommands.kt b/lawnchair/src/app/lawnchair/omalawn/OmalawnCommands.kt
-index 1883f13165..cb6e499630 100644
+index 1883f13165..a39a7587c6 100644
 --- a/lawnchair/src/app/lawnchair/omalawn/OmalawnCommands.kt
 +++ b/lawnchair/src/app/lawnchair/omalawn/OmalawnCommands.kt
-@@ -131,6 +131,7 @@ object OmalawnCommands {
+@@ -131,6 +131,8 @@ object OmalawnCommands {
              "launcher.layout_import" -> LayoutIo.importDb(ctx, params)
              "launcher.nova_convert" -> NovaIo.convert(ctx, params) // patch 0012
              "launcher.request_media_permission" -> MediaPermission.request(ctx)
 +            "launcher.share" -> Share.share(ctx, params) // patch 0039: a file into an app's share screen
++            "launcher.share_chunk" -> Share.chunk(ctx, params) // patch 0039: the file in pieces
              "launcher.app_info" -> OmalawnUpdate.appInfo(ctx)
              "launcher.update_status" -> OmalawnUpdate.status(ctx)
              "launcher.device_profile" -> DeviceGeometry.read(ctx) // patch 0021
 diff --git a/lawnchair/src/app/lawnchair/omalawn/Share.kt b/lawnchair/src/app/lawnchair/omalawn/Share.kt
 new file mode 100644
-index 0000000000..3517b32305
+index 0000000000..b72ea234e9
 --- /dev/null
 +++ b/lawnchair/src/app/lawnchair/omalawn/Share.kt
-@@ -0,0 +1,100 @@
+@@ -0,0 +1,167 @@
 +package app.lawnchair.omalawn
 +
 +import android.content.ActivityNotFoundException
@@ -50,30 +59,41 @@ index 0000000000..3517b32305
 +import android.provider.MediaStore
 +import app.lawnchair.omalawn.link.LinkServer
 +import java.io.File
++import java.io.FileOutputStream
 +import org.json.JSONObject
 +
 +/**
-+ * `launcher.share {path, mime, package, text?}` (patch 0039): a video or picture from the computer
-+ * into an app's share screen. The file was staged with `launcher.stage_file` (only a file in Homa
-+ * Lawn's private folder is taken). It goes into the gallery as Homa Lawn's own entry (videos in
-+ * Movies/Homa Lawn, pictures in Pictures/Homa Lawn), the staged copy is deleted, and the app's
-+ * ACTION_SEND screen opens with it (and [text] as EXTRA_TEXT). Homa Lawn is the default home app,
-+ * which Android lets start an activity while another app is in front. Answers `{uri}`; `no_app`
-+ * when [package] is missing or takes no share of that type (the gallery entry is removed again),
-+ * `bad_type` for anything but video/ and image/.
++ * `launcher.share {path, mime, package, text?, name?}` (patch 0039): a video or picture from the
++ * computer into an app's share screen. The file was staged with `launcher.stage_file` or, over the
++ * link and of any size, in pieces with `launcher.share_chunk`; only a file in Homa Lawn's private
++ * folder is taken. It goes into the gallery as Homa Lawn's own entry (videos in Movies/Homa Lawn,
++ * pictures in Pictures/Homa Lawn) named [name] (the computer's file name, cleaned), the staged copy
++ * is deleted, and the app's ACTION_SEND screen opens with it (and text as EXTRA_TEXT). Homa Lawn is
++ * the default home app, which Android lets start an activity while another app is in front.
++ * Answers `{uri}`; `no_app` when the package is missing or takes no share of that type, `bad_type`
++ * for anything but video/ and image/; whenever the share fails after the gallery entry was made, the
++ * entry is removed again. `{check: true}` answers `{ok: true}` and does nothing: a computer asks it
++ * before sending any bytes, so a phone without this method says `unknown_method` with nothing copied.
 + */
 +object Share {
 +    const val NO_APP = "no_app"
 +    const val BAD_TYPE = "bad_type"
++    const val SHARE_FAILED = "share_failed"
++    const val BAD_OFFSET = "bad_offset"
 +    private const val FOLDER = "Homa Lawn"
++    private const val PART_PREFIX = "share-"
++    private const val MAX_CHUNK = 8 shl 20
++    private val PART_NAME = Regex("share-[a-z0-9._-]{1,58}")
 +
 +    fun share(ctx: Context, params: JSONObject): JSONObject {
++        if (params.optBoolean("check")) return JSONObject().put("ok", true)
 +        val path = string(params, "path")
 +        val mime = string(params, "mime").lowercase()
 +        val pkg = string(params, "package")
 +        val text = if (params.isNull("text")) null else params.get("text").toString()
 +        val file = staged(ctx, path)
 +            ?: throw OmalawnError(LinkServer.BAD_PATH, "${LinkServer.BAD_PATH}: share a file staged with launcher.stage_file")
++        val display = displayName(if (params.isNull("name")) null else params.get("name").toString(), file.name)
 +        try {
 +            val (collection, folder) = when {
 +                mime.startsWith("video/") -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI to "Movies/$FOLDER"
@@ -83,24 +103,79 @@ index 0000000000..3517b32305
 +            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
 +                throw OmalawnError("unsupported", "unsupported: sharing files needs Android 10 or newer")
 +            }
-+            val uri = insert(ctx, file, collection, folder, mime)
++            val uri = insert(ctx, file, collection, folder, mime, display)
 +            val send = Intent(Intent.ACTION_SEND)
 +                .setType(mime)
 +                .putExtra(Intent.EXTRA_STREAM, uri)
 +                .setPackage(pkg)
 +                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-+            send.clipData = ClipData.newRawUri(file.name, uri)
++            send.clipData = ClipData.newRawUri(display, uri)
 +            if (text != null) send.putExtra(Intent.EXTRA_TEXT, text)
 +            try {
 +                ctx.startActivity(send)
-+            } catch (_: ActivityNotFoundException) {
-+                ctx.contentResolver.delete(uri, null, null)
-+                throw OmalawnError(NO_APP, "$NO_APP: $pkg is not installed or takes no shared $mime")
++            } catch (e: Exception) {
++                runCatching { ctx.contentResolver.delete(uri, null, null) }
++                if (e is ActivityNotFoundException) {
++                    throw OmalawnError(NO_APP, "$NO_APP: $pkg is not installed or takes no shared $mime")
++                }
++                throw OmalawnError(SHARE_FAILED, "$SHARE_FAILED: $pkg's share screen did not open: ${e.javaClass.simpleName}: ${e.message}")
 +            }
 +            return JSONObject().put("uri", uri.toString())
 +        } finally {
 +            file.delete()
 +        }
++    }
++
++    /**
++     * `launcher.share_chunk {name, offset}` + a blob of at most 8 MiB (the link stages the blob and
++     * passes its `path`): appends it to files/omalawn/[name] (`share-…`). Offset 0 starts the file
++     * afresh; any other offset must be the size the phone has, else `bad_offset` with `expected`.
++     * Answers `{path, received}`; the finished file is then shared with `launcher.share`.
++     */
++    fun chunk(ctx: Context, params: JSONObject): JSONObject {
++        val name = string(params, "name")
++        if (!PART_NAME.matches(name)) {
++            throw OmalawnError(OmalawnCommands.BAD_NAME, "${OmalawnCommands.BAD_NAME}: a share file is named share-[a-z0-9._-]{1,58}")
++        }
++        val offset = params.optLong("offset", -1L)
++        val blob = staged(ctx, string(params, "path"))
++            ?: throw OmalawnError(LinkServer.BAD_PATH, "${LinkServer.BAD_PATH}: the piece must come over the link")
++        try {
++            if (blob.length() > MAX_CHUNK) {
++                throw OmalawnError("too_large", "too_large: a piece may be at most ${MAX_CHUNK shr 20} MiB")
++            }
++            return OmalawnCommands.serially {
++                val dir = OmalawnCommands.privateDir(ctx)
++                val out = File(dir, name)
++                if (offset == 0L) {
++                    dropStale(dir)
++                } else if (!out.isFile || offset != out.length()) {
++                    val expected = if (out.isFile) out.length() else 0L
++                    throw OmalawnError(
++                        BAD_OFFSET,
++                        "$BAD_OFFSET: the phone has $expected bytes of $name; send from offset $expected",
++                        JSONObject().put("expected", expected),
++                    )
++                }
++                FileOutputStream(out, offset != 0L).use { o -> blob.inputStream().use { it.copyTo(o) } }
++                JSONObject().put("path", out.absolutePath).put("received", out.length())
++            }
++        } finally {
++            blob.delete()
++        }
++    }
++
++    /** Pieces of shares that never finished (a day old), so they do not pile up. */
++    private fun dropStale(dir: File) {
++        val old = System.currentTimeMillis() - 24 * 3600_000L
++        dir.listFiles()?.forEach { if (it.name.startsWith(PART_PREFIX) && it.lastModified() < old) it.delete() }
++    }
++
++    /** The computer's file name without folders or control characters, at most 120 characters. */
++    private fun displayName(name: String?, fallback: String): String {
++        val clean = name.orEmpty().substringAfterLast('/').substringAfterLast('\\')
++            .filter { it >= ' ' && it != '\u007f' }.trim().trimStart('.').take(120)
++        return clean.ifEmpty { fallback }
 +    }
 +
 +    /** The file at [path] when it is one Homa Lawn staged (directly in its private folder). */
@@ -113,10 +188,10 @@ index 0000000000..3517b32305
 +    }
 +
 +    /** Copies [file] into [collection] as Homa Lawn's own entry, pending until the copy is whole. */
-+    private fun insert(ctx: Context, file: File, collection: Uri, folder: String, mime: String): Uri {
++    private fun insert(ctx: Context, file: File, collection: Uri, folder: String, mime: String, display: String): Uri {
 +        val resolver = ctx.contentResolver
 +        val values = ContentValues().apply {
-+            put(MediaStore.MediaColumns.DISPLAY_NAME, file.name)
++            put(MediaStore.MediaColumns.DISPLAY_NAME, display)
 +            put(MediaStore.MediaColumns.MIME_TYPE, mime)
 +            put(MediaStore.MediaColumns.RELATIVE_PATH, folder)
 +            put(MediaStore.MediaColumns.IS_PENDING, 1)
@@ -126,9 +201,10 @@ index 0000000000..3517b32305
 +            (resolver.openOutputStream(uri) ?: error("cannot write $uri")).use { out ->
 +                file.inputStream().use { it.copyTo(out) }
 +            }
-+            resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
++            val done = resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
++            if (done != 1) error("the gallery did not finish $uri")
 +        } catch (e: Exception) {
-+            resolver.delete(uri, null, null)
++            runCatching { resolver.delete(uri, null, null) }
 +            throw e
 +        }
 +        return uri
@@ -139,14 +215,15 @@ index 0000000000..3517b32305
 +            ?: throw OmalawnError(LinkServer.BAD_PARAMS, "${LinkServer.BAD_PARAMS}: $key required")
 +}
 diff --git a/lawnchair/src/app/lawnchair/omalawn/link/LinkServer.kt b/lawnchair/src/app/lawnchair/omalawn/link/LinkServer.kt
-index 3b6d25e330..95e1be684c 100644
+index 3b6d25e330..f86839747e 100644
 --- a/lawnchair/src/app/lawnchair/omalawn/link/LinkServer.kt
 +++ b/lawnchair/src/app/lawnchair/omalawn/link/LinkServer.kt
-@@ -100,6 +100,7 @@ object LinkServer {
+@@ -100,6 +100,8 @@ object LinkServer {
          "launcher.layout_import" to Spec(setOf("db"), Kind.BLOB_IN),
          "launcher.stage_file" to Spec(setOf("name"), Kind.STAGE),
          "launcher.request_media_permission" to Spec(emptySet()),
-+        "launcher.share" to Spec(setOf("path", "mime", "package", "text")), // patch 0039, see Share
++        "launcher.share" to Spec(setOf("path", "mime", "package", "text", "name", "check")), // patch 0039, see Share
++        "launcher.share_chunk" to Spec(setOf("name", "offset"), Kind.BLOB_IN), // patch 0039: at most 8 MiB a piece
          // app updates (patch 0005): the APK in chunks of at most 8 MiB, see OmalawnUpdate
          "launcher.update_offer" to Spec(setOf("name", "sha256", "size", "offset"), Kind.UPDATE),
          "launcher.app_info" to Spec(emptySet()),
