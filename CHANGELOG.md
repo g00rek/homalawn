@@ -4,7 +4,7 @@ All notable changes to Homa Lawn. The format follows [Keep a Changelog](https://
 and the desktop tool uses [Semantic Versioning](https://semver.org/). The phone app's releases are
 numbered by build (`build-<N>`); each desktop release names the phone build it was made with.
 
-## Unreleased
+## 0.2.0
 
 ### Phone app
 
@@ -14,31 +14,53 @@ numbered by build (`build-<N>`); each desktop release names the phone build it w
   no more hang after a crash in some languages, faster first start on installs outside Play, and
   an optional "Tilt to swipe pages" setting while rearranging the home screen.
 
-- **Android 17: Local network.** Android 17 blocks the link of an app like Homa Lawn until it may
-  use the local network, so no computer could reach the phone, not even to pair. Homa Lawn now
-  asks for it with its first prompt and again from **Pair a computer**, shows it as a needed
-  permission (settings › **Permissions** › **Local network**) and in the **Setup reminders**
+- **Android 17: Local network** (patch 0037). Android 17 blocks the link of an app like Homa Lawn
+  until it may use the local network, so no computer could reach the phone, not even to pair. Homa
+  Lawn now asks for it with its first prompt and again from **Pair a computer**, shows it as a
+  needed permission (settings › **Permissions** › **Local network**) and in the **Setup reminders**
   notification, and reports it to the computer. Android 16 and older are unchanged.
 
-- **The same phone after a reinstall.** The phone tells a paired computer a stable id of the
-  device (derived from Android's id for the app, never the id itself), which survives reinstalling
-  Homa Lawn or clearing its data.
+- **The same phone after a reinstall** (patch 0038). The phone tells a paired computer a stable id
+  of the device (derived from Android's id for the app, never the id itself), which survives
+  reinstalling Homa Lawn or clearing its data.
+
+- **Sharing files from the computer** (patch 0039). `launcher.share` and `launcher.share_chunk`
+  receive a video or picture over the link in 8 MiB pieces, place it into `Movies/Homa Lawn` or
+  `Pictures/Homa Lawn`, and open the target app's share screen when Homa Lawn is the default home
+  app and the phone is unlocked.
+
+- **Link, pairing, update and export hardening** (patch 0040). Connection limits run before thread
+  allocation; IPv6 pairing rate-limits group `/64` prefixes; pairing results are isolated per peer
+  and unrevealed pairing slots expire after 10 seconds unless extended by `pair.reveal`;
+  `launcher.ping` reports `link_fp` for USB setup verification; Nova backup conversion caps
+  unpacked archives at 128 MiB; failed update uploads no longer overwrite an already staged APK;
+  and exported database files use unique names.
 
 ### Command line and agents
 
+- **Two-sided pairing confirmation.** Pairing now confirms the four words on both screens: **Accept**
+  on the unlocked phone and **Confirm** in the Homa Lawn window (or answering yes in `homalawn pair`;
+  `homalawn setup` over adb verifies the phone's certificate fingerprint over the cable). Cancelling
+  or rejecting on the computer unpairs cleanly before saving the pin.
+- **Omarchy agent registration and Antigravity (`agy`).** `homalawn desktop install` now adds Homa
+  Lawn's MCP server to Antigravity (`~/.gemini/config/mcp_config.json`), avoids triggering lazy
+  downloads on Omarchy `mise` shims (`omp`, `hermes`, `openclaw`), preserves symlinked agent config
+  files, and registers Claude Code across secondary Omarchy agent accounts.
 - **One queue per phone for agents.** An agent session reserves a phone for a task with `claim`
   (`phone_claim`; waits in line, default 5 minutes, and says who holds the phone), gives back every
   phone it holds with `release` (`phone_release`), and `queue` (`phone_queue`) shows who holds each
   phone. Any phone action by an agent on a free phone reserves it by itself; on a phone another
-  session holds it fails with `phone_busy` and names the holder. A reservation frees itself when its session ends or
-  after 10 minutes without an action. Commands you type yourself are never queued. The service must
-  be running, else the action stops with `queue_down`. `homalawn setup` run by an agent reserves
-  the phone too.
+  session holds it fails with `phone_busy` and names the holder. A reservation frees itself when its
+  session ends (immediately when a window chat turn finishes) or after 10 minutes without an action.
+  Commands you type yourself are never queued. The service must be running, else the action stops
+  with `queue_down`. `homalawn setup` run by an agent reserves the phone too.
 - `share FILE --app PACKAGE` (`phone_share`): put a video or picture into the phone's gallery and
   open an app's share screen with it. Big files go in 8 MiB pieces, over the Homa Lawn link only.
-  Needs the next phone app release (patch 0039).
 - `install APK` (`phone_install`): install a test app over the phone's own adb connection, matched
   by the phone's identity, never on another phone.
+- **Multi-phone snapshot and wallpaper isolation.** Snapshot names avoid same-second collisions,
+  held wallpaper state is tracked per phone instead of globally, and snapshot folders and files are
+  created with private (`0700` / `0600`) permissions and validated names.
 
 - A wallpaper that cannot be saved first no longer stops a change. A look, `wallpaper`, `undo` and
   `snapshot restore` replace it anyway, keep whatever part could be saved, and add one line:
@@ -55,21 +77,27 @@ numbered by build (`build-<N>`); each desktop release names the phone build it w
 
 ### Desktop window
 
+- **Omarchy theme overlays and plain-text agent replies.** Wallpaper & style supports Omarchy user
+  theme overlays (merging stock backgrounds and colors) and filters out video backgrounds; the
+  Agents chat renders replies as plain text so remote markdown images are never fetched; and Escape
+  closes open folders, rails and confirmation bars step by step before closing the window.
 - The Overview shows **In use** on a phone an agent session holds, with who holds it and how many
   wait.
-
 - Wallpaper & style no longer asks **Replace current wallpaper?**: Apply goes ahead when the current
   wallpaper cannot be saved, and the result carries the one line saying undo will not bring it back.
-- The Overview's **Permissions** and the bar's warning include **Local network** (from phone apps
-  that report it).
+- The Overview's **Permissions**, Add phone's steps, and the bar's warning include **Local network**
+  (from phone apps that report it).
 - A phone still on the app from before the rename now says so ("Old app": remove it from the
   phone, then add the phone again) instead of an error pointing at `homalawn update`, which
   refuses that app.
 
-### Setup
+### Setup and packaging
 
 - The check right after pairing waits for the phone's pairing screen to close instead of failing
   with "pairing_open" (seen on an Android 17 phone).
+- `XDG_CONFIG_HOME` and `XDG_DATA_HOME` are respected; `homalawnd.service` orders after
+  `wayland-session-waitenv.service`; Python 3.14 is tested in CI; and built wheels/sdists exclude
+  development-only test harnesses.
 
 ## 0.1.0 — first public release
 

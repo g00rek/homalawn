@@ -103,13 +103,14 @@ follow [Pairing](#pairing) from step 3.
    If the phone is not taking requests yet, the computer says how to open pairing on the phone and
    keeps asking for 5 minutes.
 3. **The phone shows "Pair with <computer>?"** and four words; the computer shows the same four.
-   If they match, tap **Accept**. If they differ, tap **Reject**: something is in between.
+   If they match, tap **Accept** on the phone and **Confirm** in the window (or answer `Y` in the
+   terminal). If they differ, tap **Reject** or **Cancel**: something is in between.
 
 ![The phone's pairing question: four words, Reject and Accept](../images/phone-pairing.png)
 
-After **Accept** both sides remember each other; the window selects the new phone. The comparison
-happens on the phone, so look at the words before tapping. More on what pairing protects in
-[Security](security.md#pairing-needs-a-person-on-the-phone).
+After both sides confirm, they remember each other; the window selects the new phone. More on what
+pairing protects in
+[Security](security.md#pairing-needs-a-person-on-both-screens).
 
 **Several computers.** A phone can be paired with more than one computer. Homa Lawn's settings ›
 **Computers** lists them (**Online now**, **Last seen …** or **Not seen yet**); tap one to see its

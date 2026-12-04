@@ -21,17 +21,19 @@ To report a vulnerability, see [SECURITY.md](../../SECURITY.md): privately, not 
   downloads the app from the release's own HTTPS address on GitHub, never over plain HTTP from the
   computer (only a build you made yourself is served that way, on your own network).
 
-## Pairing needs a person on the phone
+## Pairing needs a person on both screens
 
 - Pairing is open only while Homa Lawn's home screen shows on the unlocked phone, or while its
   **Computers › Pair a computer** screen is open (5 minutes at most).
 - Both screens show four words derived from both certificates and fresh random values, with a
   commitment, so a fake phone cannot search for matching words. A computer in the middle would
   produce different words.
-- The request is confirmed only by **Accept** on Homa Lawn's own confirmation screen, a real tap on
-  the unlocked phone. Taps while another app draws over the screen, accessibility "clicks" and
-  taps while locked are ignored, and the notification cannot accept (an app allowed to read
-  notifications could press its buttons).
+- The request is confirmed on both sides: **Accept** on Homa Lawn's own confirmation screen (a real
+  tap on the unlocked phone) and **Confirm** in the Homa Lawn window (or answering yes at the
+  `homalawn pair` prompt; `homalawn setup` over USB cross-checks the phone's certificate over adb).
+  If the computer rejects or cancels, it sends `link.unpair` before saving the pin. Taps while
+  another app draws over the screen, accessibility "clicks" and taps while locked are ignored, and
+  the notification cannot accept (an app allowed to read notifications could press its buttons).
 - At most one request at a time and three per 10 minutes. Requests from the phone itself (an app
   on it, or `adb forward`) are refused.
 
@@ -43,6 +45,7 @@ To report a vulnerability, see [SECURITY.md](../../SECURITY.md): privately, not 
 | Launcher settings | Read and set the launcher's known settings | Its internal bookkeeping is never written. |
 | Wallpaper & style | Set home and lock screen wallpapers and launcher colors; read the current wallpaper where Android allows it | Android 13+ does not let a launcher read a wallpaper set on the phone. |
 | Apps and widgets lists | Read | Launchable apps and available widgets only. |
+| Sharing files | Put a video or picture into `Movies/Homa Lawn` or `Pictures/Homa Lawn` and open an app's share screen with it (`homalawn share` / `phone_share`) | Requires Homa Lawn to be the default home app and the phone unlocked; you finish posting in the app yourself. |
 | Homa Lawn updates | Send a new Homa Lawn | Only the same app, signed with the same key, not older, with a matching checksum. It installs without a tap only if you allowed **Install updates**. It cannot install any other app. |
 | Screen control | See and operate everything on the screen (read the screen, tap, type, swipe, keys, open apps, screenshots) | **Only if you switched on Screen control** (Homa Lawn's settings › Permissions, or Android's Accessibility settings). Off by default. |
 

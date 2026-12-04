@@ -64,8 +64,8 @@ Wi-Fi. Then, in Homa Lawn's settings › **Permissions**, allow **Run in backgro
 Android cuts Homa Lawn's network while the phone sleeps. Every tap is listed in [Setting up a phone](docs/guide/setup-phone.md).
 
 **5. Pair.** Back in the window, press **Find phones** (or type the phone's address) and **Pair**.
-Both screens show four words. If they match, tap **Accept** on the phone. Done: the phone appears in
-the window's list.
+Both screens show four words. If they match, tap **Accept** on the phone and **Confirm** in the
+window. Done: the phone appears in the window's list.
 
 <p align="center">
   <img src="docs/images/window-add-phone.png" width="70%" alt="The Add phone page: New phone, with three steps: download Homa Lawn on the phone by QR code, the taps on the phone, and Pair">
@@ -187,11 +187,12 @@ Homa Lawn is **alpha**. It is used every day, but expect rough edges and changes
 ## Security
 
 The phone and the computer talk over TLS with pinned certificates; there is no cloud service. A
-computer is paired only when a person taps **Accept** on the unlocked phone after comparing four
-words, and an unpaired computer learns nothing about the phone. A paired computer can change the
-home screen, settings and wallpaper and send Homa Lawn updates signed with Homa Lawn's key; it can
-see and operate the screen only if you switch on **Screen control**. Remove a computer on the phone
-(**Computers › Forget**) or on the computer (`homalawn unpair`). Details in
+computer is paired only when a person taps **Accept** on the unlocked phone and confirms the same
+four words on the computer, and an unpaired computer learns nothing about the phone. A paired
+computer can change the home screen, settings and wallpaper, place shared videos or pictures in
+the gallery to open an app's share screen, and send Homa Lawn updates signed with Homa Lawn's key;
+it can see and operate the screen only if you switch on **Screen control**. Remove a computer on
+the phone (**Computers › Forget**) or on the computer (`homalawn unpair`). Details in
 [Security and privacy](docs/guide/security.md); report vulnerabilities privately as described in
 [SECURITY.md](SECURITY.md).
 

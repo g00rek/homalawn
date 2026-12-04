@@ -70,16 +70,18 @@ Homa Lawn has a phone side and a desktop side.
   (`{"id":n,"blob":len}` followed by the bytes, at most 32 MiB) for layout databases, pictures and
   APK chunks. Idle connections close after 60 s.
 - **Methods**: `link.*` (hello, pairing, unpair), `launcher.*` (ping, layout export/import, apps,
-  widgets, prefs, wallpaper, app info and updates, device profile, Nova conversion), `screen.*`
-  (tree, tap, swipe, type, key, launch, shot). An unpaired computer can call only `link.hello` and
-  the pairing methods. `launcher.ping` reports `permissions`: `{local_network, home, background,
-  notifications, screen_control, install_updates}`, each true or false (missing from older phone
-  builds; `local_network` since patch 0037, true before Android 17).
+  widgets, prefs, wallpaper, app info and updates, device profile, Nova conversion, share and
+  share_chunk), `screen.*` (tree, tap, swipe, type, key, launch, shot). An unpaired computer can
+  call only `link.hello` and the pairing methods. `launcher.ping` reports `permissions`:
+  `{local_network, home, background, notifications, screen_control, install_updates}`, each true or
+  false (missing from older phone builds; `local_network` since patch 0037, true before Android 17),
+  plus `device_id` (patch 0038) and `link_fp` (patch 0040).
 - **Pairing**: the computer sends a commitment to a random value, the phone answers with its own,
   then the computer reveals. Both derive four words from SHA-256 over both certificates and both
   values (44 bits as four words of the BIP-39 English list); the phone shows them on its
-  confirmation screen. Shared test vectors keep the Python and Kotlin implementations in step:
-  `tests/vectors/sas.json`.
+  confirmation screen, and both sides confirm them before the computer saves the pin (or the
+  computer sends `link.unpair` if cancelled). Shared test vectors keep the Python and Kotlin
+  implementations in step: `tests/vectors/sas.json`.
 - **Finding the phone**: each phone's addresses live in its pairing record (`link/peers.json`) and
   are tried in one order: the address that answered last, the last LAN address that answered, the
   added ones, the Tailscale addresses the phone reported (only when this computer is on Tailscale),
@@ -115,7 +117,7 @@ is one sentence a person can read. After `subscribe`, every change is pushed as
 `{"event": "chat", ...}`.
 
 Methods: `subscribe`, `phones`, `service.info`, `phone.info`, `phone.unpair`, `phone.addresses`,
-`phone.addresses_set`, `pair.find`, `pair.start`, `pair.cancel`, `themes.list`, `look.get`,
+`phone.addresses_set`, `pair.find`, `pair.start`, `pair.confirm`, `pair.cancel`, `themes.list`, `look.get`,
 `look.set`, `look.apply`, `look.gradients`, `home.get`, `home.apps`, `home.widgets`, `home.apply`,
 `search.get`, `search.apply`, `undo`, `snapshots`, `snapshot.restore`, `app.update`, `app.serve`,
 `app.serve_stop`, `agents.status`, `agents.connect`, `agents.changes`, `recipes.list`,

@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.12", "3.13"]
+        python: ["3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,9 +25,8 @@ jobs:
           python-version: ${{ matrix.python }}
       - name: Install
         run: uv sync --locked
-      # The unit tests need only openssl and git (both on the runner); tests that need the phone
-      # emulator are marked `device`, the minutes-long ones `slow`, and the window's script tests
-      # skip themselves without node.
+      # The unit tests need only openssl, git and node (all on the runner); tests that need the
+      # phone emulator are marked `device`, and the minutes-long ones `slow`.
       - name: Unit tests
         run: uv run pytest -q -m "not device and not slow"
 

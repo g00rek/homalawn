@@ -61,8 +61,8 @@ Three patterns hold on every page:
   **Discard** and **Apply**. Nothing reaches the phone before **Apply**. The phone picture shows a
   draft at once.
 - **Confirm.** Actions that cannot simply be undone ask first, in a bar right where you pressed:
-  the question, one line on what happens, **Cancel** and the action. Restore, Unpair, Replace
-  current wallpaper, Update app and Restart all ask this way.
+  the question, one line on what happens, **Cancel** and the action. Restore, Unpair, Update app
+  and Restart all ask this way.
 - **Undo.** Home screen, Wallpaper & style and Search & gestures have **Undo** in the header: it
   puts the phone back as it was before the last change, in one click; its tooltip says what that
   change was.
@@ -126,7 +126,7 @@ too.
 
 The header names the phone the agent works on.
 
-- **Your agent**: a chat with your Omarchy default coding agent (Claude Code, Codex or Gemini). It
+- **Your agent**: a chat with your Omarchy default coding agent (Claude Code or Codex). It
   works only through Homa Lawn's tools, and every change it makes is saved first. **Change default
   agent** opens Omarchy's menu.
 - **Recent agent changes**: what agents changed on the phone, newest first, each with **Restore**.
@@ -143,11 +143,14 @@ Two paths:
 - **New phone**: three steps. **1** Download Homa Lawn on the phone: **Show QR code** shows the
   address of the newest release's app file on GitHub (a build from this source checkout is offered on
   your network for 10 minutes instead); scan the code with the phone's camera. **2** On the phone:
-  allow the install, open Homa Lawn and choose it as the home app, allow notifications. **3** Pair.
+  allow the install, open Homa Lawn and choose it as the home app, allow notifications (and on
+  Android 17, allow finding nearby devices), and allow **Run in background** in Homa Lawn's
+  settings › **Permissions**. **3** Pair.
   Below it, for phones with Wireless debugging: `homalawn setup --new` in a terminal does all of it
   without taps.
 - **This phone already has Homa Lawn**: open Homa Lawn on the phone, then **Find phones** or type
-  its address, and **Pair**. Both screens show four words; accept on the phone only if they match.
+  its address, and **Pair**. Both screens show four words; accept on the phone and **Confirm** in
+  the window only if they match.
 
 The full walk-through, tap by tap, is in [Setting up a phone](setup-phone.md).
 
