@@ -124,7 +124,10 @@ class FakeLinkPhone:
         self.conns += 1
         no = self.conns
         self._socks.append(s)
-        desk_fp = hashlib.sha256(s.getpeercert(binary_form=True)).hexdigest()
+        der = s.getpeercert(binary_form=True)
+        if not der:
+            return
+        desk_fp = hashlib.sha256(der).hexdigest()
         s.settimeout(self.idle_close_s)
         f = s.makefile("rb")
         try:

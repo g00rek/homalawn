@@ -3082,8 +3082,8 @@ def test_a_waiter_asking_again_pushes_no_state_event(tmp_path):
         await c.call("queue.claim", key=DID, session="s1", name="one", phone_name="A", pid=os.getpid())
         await c.call("queue.claim", key=DID, session="s2", name="two", phone_name="A", pid=os.getpid())
         await c.call("subscribe")
-        await c.event(lambda st: True)
-        await asyncio.sleep(0.2)
+        await c.event(lambda st: phone(st, "A")["connected"] and phone(st, "A")["screen"] is not None)
+        await asyncio.sleep(0.05)
         c.lines.clear()
         for _ in range(3):
             await c.call("queue.claim", key=DID, session="s2", name="two", phone_name="A", pid=os.getpid())
