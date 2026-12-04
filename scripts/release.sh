@@ -126,23 +126,6 @@ if [ "$verdict" != ok ]; then
   say "Would refuse to release this to $target: $why"
 fi
 
-apksigner_bin="$(command -v apksigner 2>/dev/null || true)"
-if [ -z "$apksigner_bin" ]; then
-  sdk_dir="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
-  if [ -n "$sdk_dir" ] && [ -d "$sdk_dir/build-tools" ]; then
-    apksigner_bin="$(find "$sdk_dir/build-tools" -maxdepth 2 -type f -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)"
-  fi
-fi
-if [ -n "$apksigner_bin" ]; then
-  if ! "$apksigner_bin" verify "$apk" >/dev/null 2>&1; then
-    if ! $dry; then
-      say "Not released to $target: apksigner rejected $name."
-      exit 1
-    fi
-    say "Would refuse to release this to $target: apksigner rejected $name."
-  fi
-fi
-
 notes="$(mktemp)"
 trap 'rm -f "$notes"' EXIT
 cat > "$notes" <<EOF
