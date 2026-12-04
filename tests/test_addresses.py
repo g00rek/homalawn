@@ -118,6 +118,8 @@ def test_local_addresses_read_ip_once(monkeypatch):
 def test_local_tailscale(monkeypatch):
     _ip(monkeypatch)
     assert ad.local_tailscale() is True
+    assert ad.is_tailscale("100.64.0.7:47200") is True
+    assert ad.is_tailscale("[fd7a:115c:a1e0::1]:47200") is True
     _ip(monkeypatch, stdout=json.dumps([{"ifname": "lo", "addr_info": [{"local": "127.0.0.1"}]}]))
     assert ad.local_tailscale() is False
     _ip(monkeypatch, exc=FileNotFoundError("ip"))

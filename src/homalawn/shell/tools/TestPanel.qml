@@ -525,8 +525,8 @@ Panel {
     var texts = []
     if (a) findChild(a, t => { if (t.hasOwnProperty("text") && t.hasOwnProperty("textFormat") && t.visible && t.text !== "") texts.push(t.text); return false })
     return JSON.stringify({
-      add: a ? { found: a.found, stage: a.stage, words: a.words, message: a.message, pairing: a.pairing,
-                 askError: a.askError, texts: texts } : null,
+      add: a ? { found: a.found, stage: a.stage, words: a.words, confirmed: a.confirmed, message: a.message,
+                 pairing: a.pairing, askError: a.askError, texts: texts } : null,
       unpair: o ? { asking: o.askingUnpair, unpairing: o.unpairing } : null,
       phone: view ? view.phone : null, shown: view ? view.shown : ""
     })
@@ -547,6 +547,7 @@ Panel {
     var a = addPage(), o = view && view.shown === "overview" ? view.page : null
     if (e.find) said("find", !!a && a.find())
     if (e.start) said("start", !!a && a.start(String(e.start)))
+    if (e.confirm) said("confirm", !!a && a.confirm())
     if (e.cancel) said("cancel", !!a && a.cancel())
     if (e.unpair) said("unpair", !!o && o.unpairNow())
     if (e.cancelUnpair) { if (o) o.askingUnpair = false; said("cancelUnpair", !!o) }

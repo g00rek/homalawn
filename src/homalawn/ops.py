@@ -480,11 +480,8 @@ def phone_list(s: Session) -> Result:
         return Result("No phone is paired yet: pairing is done on the computer (`homalawn pair`, or Add phone in "
                       "the Homa Lawn window), with a tap on the phone.", data=[])
     sel = _selected_fp(s, peers)
-    held = s._t.peer.fp if s._t is not None and getattr(s._t, "peer", None) is not None else None
-    others = [p for p in peers if p.fp != held]
-    with ThreadPoolExecutor(max(1, len(others))) as pool:
-        up = dict(zip((p.fp for p in others), pool.map(_answers, others)))
-    up[held] = True
+    with ThreadPoolExecutor(max(1, len(peers))) as pool:
+        up = dict(zip((p.fp for p in peers), pool.map(_answers, peers)))
     rows = [{"name": p.name, "id": p.fp[:16], "connected": up[p.fp], "selected": p.fp == sel} for p in peers]
     lines = [f"{r['name']}: {'connected' if r['connected'] else 'offline'}" + (", selected" if r["selected"] else "")
              for r in rows]
@@ -1171,6 +1168,8 @@ def _stage_in_pieces(t: Transport, name: str, p: Path, chunk: int,
         while path is None or offset < size:
             f.seek(offset)
             piece = f.read(chunk)
+            if offset < size and not piece:
+                raise OpError(f"{p.name} changed size while it was being sent; share it again.")
             each()
             try:
                 r, _ = t.request("launcher.share_chunk", {"name": name, "offset": offset}, piece)
@@ -1183,7 +1182,14 @@ def _stage_in_pieces(t: Transport, name: str, p: Path, chunk: int,
                     raise OpError(f"{t.label} keeps losing {p.name} in the middle; share it again.")
                 best, offset = max(best, exp), exp
                 continue
-            path, offset = r["path"], int(r.get("received", offset + len(piece)))
+            got = int(r.get("received", offset + len(piece)))
+            if size > 0 and got <= offset:
+                stalls += 1
+                if stalls > SHARE_STALLS:
+                    raise OpError(f"{t.label} keeps losing {p.name} in the middle; share it again.")
+            else:
+                stalls = 0
+            path, offset = r["path"], got
             best = max(best, offset)
     return path
 

@@ -29,8 +29,9 @@ Item {
   property string askError: ""
   readonly property var pairState: backend ? backend.pairState : null
   readonly property string stage: pairState && pairState.stage ? pairState.stage : ""
-  readonly property bool pairing: stage === "opening" || stage === "words" || stage === "waiting"
+  readonly property bool pairing: stage === "opening" || stage === "words" || stage === "waiting" || stage === "confirm"
   readonly property var words: pairState && Array.isArray(pairState.words) ? pairState.words : []
+  readonly property bool confirmed: !!(pairState && pairState.confirmed)
   readonly property string message: pairState && pairState.message ? pairState.message : ""
 
   // ── which path: "new" or "existing" ──
@@ -115,7 +116,9 @@ Item {
     if (!backend || finding || pairing) return false
     finding = true
     askError = ""
+    var presence = page.presence
     backend.call("pair.find", {}, function (err, result) {
+      if (!presence.here) return
       page.finding = false
       if (err) { page.askError = err.message || err.code; return }
       page.found = Array.isArray(result) ? result : []
@@ -127,7 +130,19 @@ Item {
     var to = String(address || "").trim()
     if (!backend || pairing || to === "") return false
     askError = ""
+    var presence = page.presence
     backend.call("pair.start", { host: to }, function (err) {
+      if (!presence.here) return
+      if (err) page.askError = err.message || err.code
+    })
+    return true
+  }
+
+  function confirm() {
+    if (!backend || !pairing || words.length === 0 || confirmed) return false
+    var presence = page.presence
+    backend.call("pair.confirm", {}, function (err) {
+      if (!presence.here) return
       if (err) page.askError = err.message || err.code
     })
     return true
@@ -354,21 +369,21 @@ Item {
       text: flow.owner.message
     }
     Txt {
-      visible: (flow.owner.stage === "words" || flow.owner.stage === "waiting") && flow.owner.words.length > 0
+      visible: (flow.owner.stage === "words" || flow.owner.stage === "waiting" || flow.owner.stage === "confirm") && flow.owner.words.length > 0
       text: flow.owner.words.join("   ")
       font.pixelSize: Theme.title
       font.bold: true
       color: Theme.accent
     }
     Txt {
-      visible: (flow.owner.stage === "words" || flow.owner.stage === "waiting") && flow.owner.words.length > 0
+      visible: (flow.owner.stage === "words" || flow.owner.stage === "waiting" || flow.owner.stage === "confirm") && flow.owner.words.length > 0
       width: parent.width
       wrapMode: Text.Wrap
-      text: "Accept on the phone only if it shows the same four words."
+      text: "Compare the four words: tap Accept on the phone and click Confirm here only if they match."
       color: Theme.brightForeground
     }
     Txt {
-      visible: flow.owner.stage === "waiting" && flow.owner.words.length > 0 && flow.owner.message !== ""
+      visible: (flow.owner.stage === "waiting" || flow.owner.stage === "confirm") && flow.owner.words.length > 0 && flow.owner.message !== ""
       width: parent.width
       wrapMode: Text.Wrap
       font.pixelSize: Theme.small
@@ -389,10 +404,19 @@ Item {
       color: flow.owner.askError === "" && flow.owner.stage === "cancelled" ? Theme.darkForeground : Theme.red
       text: flow.owner.askError !== "" ? flow.owner.askError : flow.owner.message
     }
-    OutlineButton {
+    Row {
       visible: flow.owner.pairing
-      text: "Cancel"
-      onClicked: flow.owner.cancel()
+      spacing: 8
+      AccentButton {
+        visible: flow.owner.words.length > 0
+        text: flow.owner.confirmed ? "Confirmed" : "Confirm"
+        active: !flow.owner.confirmed
+        onClicked: flow.owner.confirm()
+      }
+      OutlineButton {
+        text: "Cancel"
+        onClicked: flow.owner.cancel()
+      }
     }
   }
 
@@ -567,14 +591,15 @@ Item {
           text: "Open the download and allow the install. If Android asks, allow installs from your browser; if it warns about an unknown app, choose Install anyway."
         }
         Step { n: 2; text: "Open Homa Lawn and choose it as the home app." }
-        Step { n: 3; text: "Allow notifications." }
+        Step { n: 3; text: "Allow notifications (and on Android 17, allow finding nearby devices)." }
+        Step { n: 4; text: "In Homa Lawn's settings › Permissions, allow Run in background so the phone stays reachable while asleep." }
       }
 
       StepCard {
         visible: page.path === "new"
         n: 3
         title: "Pair"
-        subtitle: "With Homa Lawn open on the phone, find it here or type its address. Both screens show four words; accept on the phone only if they match."
+        subtitle: "With Homa Lawn open on the phone, find it here or type its address. Both screens show four words; accept on the phone and confirm here only if they match."
         PairFlow { owner: page }
       }
 
@@ -591,7 +616,7 @@ Item {
       Card {
         visible: page.path === "existing"
         title: "Pair a phone"
-        subtitle: "Open Homa Lawn on the phone, then find it here or type its address. Both screens show four words; accept on the phone only if they match."
+        subtitle: "Open Homa Lawn on the phone, then find it here or type its address. Both screens show four words; accept on the phone and confirm here only if they match."
         spacing: 12
         PairFlow { owner: page }
       }

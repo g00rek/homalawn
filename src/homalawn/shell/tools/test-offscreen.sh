@@ -141,16 +141,25 @@ start() {
   done
   [[ -z $(shell_pid "$dir") ]] || die "a test shell already runs in $dir; stop it first"
   mkdir -p "$dir/shots"
+  mkdir -p -m 700 "$dir/run"
   copy_shell "$dir"
   make_home "$dir" "$theme"
   place_plugin "$dir" "$as_is"
   # No display of any kind, so also no GTK platform theme (it exits without one).
   env -u WAYLAND_DISPLAY -u DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE -u QT_QPA_PLATFORMTHEME -u QT_IM_MODULE \
     HOME="$dir/home" XDG_CONFIG_HOME="$dir/home/.config" XDG_STATE_HOME="$dir/home/.local/state" \
-    XDG_DATA_HOME="$dir/home/.local/share" XDG_CACHE_HOME="$dir/home/.cache" \
+    XDG_DATA_HOME="$dir/home/.local/share" XDG_CACHE_HOME="$dir/home/.cache" XDG_RUNTIME_DIR="$dir/run" \
     OMARCHY_PATH="$dir/omarchy-copy" HOMALAWN_SOCKET="$socket" HOMALAWN_TEST_SHOTS="$dir/shots" \
     QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
     dbus-run-session -- qs -p "$dir/omarchy-copy/shell" > "$dir/shell.log" 2>&1 &
+  local i
+  for ((i = 0; i < 60; i++)); do
+    local pid; pid=$(shell_pid "$dir")
+    if [[ -n $pid ]] && XDG_RUNTIME_DIR="$dir/run" qs ipc --pid "$pid" show >/dev/null 2>&1; then
+      break
+    fi
+    sleep 0.1
+  done
   echo "test shell starting in $dir (log: $dir/shell.log, socket: $socket)"
 }
 
@@ -161,10 +170,10 @@ case $cmd in
     dir=$(realpath -m -- "${1:?summon needs DIR}")
     page=${2:-}
     payload='{}'; [[ -n $page ]] && payload="{\"page\":\"$page\"}"
-    qs ipc --pid "$(need_pid "$dir")" call shell summon homalawn "$payload" ;;
+    XDG_RUNTIME_DIR="$dir/run" qs ipc --pid "$(need_pid "$dir")" call shell summon homalawn "$payload" ;;
   call)
     dir=$(realpath -m -- "${1:?call needs DIR}")
-    qs ipc --pid "$(need_pid "$dir")" call shell call homalawn "${2:?call needs FUNCTION}" "${3:-}" ;;
+    XDG_RUNTIME_DIR="$dir/run" qs ipc --pid "$(need_pid "$dir")" call shell call homalawn "${2:?call needs FUNCTION}" "${3:-}" ;;
   stop)
     dir=$(realpath -m -- "${1:?stop needs DIR}")
     pid=$(shell_pid "$dir")

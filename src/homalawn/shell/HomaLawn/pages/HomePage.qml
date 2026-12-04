@@ -469,7 +469,7 @@ Item {
       delegate: Rectangle {
         id: row
         required property var modelData
-        readonly property bool isWidget: page.tab === "widgets"
+        readonly property bool isWidget: Array.isArray(row.modelData.cells)
         width: list.width
         height: isWidget ? 64 : 40
         color: drag.containsMouse ? Theme.selection : "transparent"

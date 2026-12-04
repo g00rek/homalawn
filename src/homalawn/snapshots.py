@@ -7,6 +7,7 @@ undone automatically, restorable by name with --force only."""
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import time
@@ -22,16 +23,30 @@ META = "meta.json"  # which device the snapshot belongs to (and who made it); no
 ORIGIN: str | None = None
 
 
-def root() -> Path:
+def root(*, migrate: bool = True) -> Path:
     p = env.get("DATA")
-    base = Path(p) if p else env.data_dir()
+    base = Path(p) if p else env.data_dir(migrate=migrate)
     return base / "snapshots"
 
 
+_SAFE_NAME = re.compile(r"[A-Za-z0-9._-]+")
+
+
 def _dir(name: str) -> Path:
-    if not re.fullmatch(r"[A-Za-z0-9._-]+", name) or name in (".", ".."):
+    if not isinstance(name, str) or not _SAFE_NAME.fullmatch(name) or name in (".", ".."):
         raise ValueError(f"invalid snapshot name {name!r}")
     return root() / name
+
+
+def valid_file_name(fname: str) -> bool:
+    """Whether `fname` is a plain single file name allowed inside a snapshot folder."""
+    return isinstance(fname, str) and bool(_SAFE_NAME.fullmatch(fname)) and fname not in (".", "..", META)
+
+
+def _check_file(fname: str) -> str:
+    if not valid_file_name(fname):
+        raise ValueError(f"invalid snapshot file name {fname!r}")
+    return fname
 
 
 def auto_name() -> str:
@@ -42,20 +57,40 @@ def pre_restore_name() -> str:
     return "pre-restore-" + time.strftime("%Y%m%d-%H%M%S")
 
 
+def _write_private(path: Path, data: bytes) -> None:
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+    path.chmod(0o600)
+
+
 def save(name: str, files: dict[str, bytes], device: str | None = None, meta: dict | None = None) -> Path:
     """`device`: the key of the phone the files came from (see the module doc). `meta`: what the
     History list says about it (see describe): section, changes, theme, detail."""
     if META in files:
         raise ValueError(f"{META} is reserved")
+    for fname in files:
+        _check_file(fname)
     d = _dir(name)
+    r = d.parent
+    r.mkdir(parents=True, mode=0o700, exist_ok=True)
+    try:
+        r.chmod(0o700)
+    except OSError:
+        pass
     if d.exists():
         shutil.rmtree(d)
-    d.mkdir(parents=True)
+    d.mkdir(parents=True, mode=0o700)
+    d.chmod(0o700)
     for fname, data in files.items():
-        (d / fname).write_bytes(data)
+        _write_private(d / fname, data)
     record = {k: v for k, v in (("device", device), ("by", ORIGIN)) if v is not None} | _clean(meta or {})
     if record:
-        (d / META).write_text(json.dumps(record))
+        _write_private(d / META, json.dumps(record).encode())
     for prefix in ("auto-", "pre-restore-"):
         if name.startswith(prefix):
             for old in _with_prefix(prefix)[KEEP_AUTO:]:
@@ -92,7 +127,7 @@ def list_auto() -> list[str]:
 
 
 UNDO_PREFIXES = ("auto-", "prefs-", "grid-", "wallpaper-", "nova-", "look-", "home-")
-_STAMP = re.compile(r"(\d{8}-\d{6})$")
+_STAMP = re.compile(r"(\d{8}-\d{6})(?:-(\d+))?$")
 
 
 def _meta(name: str) -> dict:
@@ -123,7 +158,7 @@ def annotate(name: str, **fields) -> None:
         return
     record = _meta(name) | _clean(fields)
     tmp = d / (META + ".tmp")
-    tmp.write_text(json.dumps(record))
+    _write_private(tmp, json.dumps(record).encode())
     tmp.replace(d / META)
 
 
@@ -156,7 +191,7 @@ def list_undoable(device: str | None) -> list[str]:
 
     def key(n: str):
         m = _STAMP.search(n)
-        return (m.group(1) if m else "", (r / n).stat().st_mtime_ns)
+        return (m.group(1) if m else "", int(m.group(2) or 0) if m else 0, (r / n).stat().st_mtime_ns)
     return sorted(names, key=key, reverse=True)
 
 

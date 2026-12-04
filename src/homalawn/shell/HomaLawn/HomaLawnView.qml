@@ -194,11 +194,17 @@ Rectangle {
                                                        brief: phoneStateBrief(p), dot: phoneDot(p) }))
   readonly property alias phonePicker: phonePicker
 
-  // Escape: close what is open over the window (the picker's list); false when nothing was.
+  // Escape: close what is open over the window (picker, narrow rail, folder, confirm); false when nothing was.
   function dismiss() {
-    if (!phonePicker.open) return false
-    phonePicker.open = false
-    return true
+    if (phonePicker.open) { phonePicker.open = false; return true }
+    if (railPeek) { railPeek = false; return true }
+    if (page) {
+      if (page.folderKey) { page.folderKey = ""; return true }
+      if (page.askingUnpair) { page.askingUnpair = false; return true }
+      if (page.askingUpdate) { page.askingUpdate = false; return true }
+      if (page.confirming) { page.confirming = ""; return true }
+    }
+    return false
   }
 
   function phoneStateText(p) {

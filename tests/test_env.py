@@ -99,3 +99,17 @@ def test_homar_folders_move_once_and_old_links_keep_working(tmp_path, monkeypatc
 def test_state_dir_variable_wins(tmp_path, monkeypatch):
     monkeypatch.setenv("HOMALAWN_STATE_DIR", str(tmp_path / "s"))
     assert env.state_dir() == tmp_path / "s"
+
+
+def test_xdg_config_and_data_home_are_respected_and_migrate_false_leaves_old_folders(tmp_path, monkeypatch):
+    home = _home(tmp_path, monkeypatch)
+    xdg_cfg = tmp_path / "xdg-cfg"
+    xdg_data = tmp_path / "xdg-data"
+    (xdg_cfg / "homar").mkdir(parents=True)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg_cfg))
+    monkeypatch.setenv("XDG_DATA_HOME", str(xdg_data))
+    assert config.path(migrate=False) == xdg_cfg / "homalawn" / "config.toml"
+    assert not (xdg_cfg / "homar").is_symlink()
+    assert snapshots.root(migrate=False) == xdg_data / "homalawn" / "snapshots"
+    assert config.path() == xdg_cfg / "homalawn" / "config.toml"
+    assert (xdg_cfg / "homar").is_symlink()

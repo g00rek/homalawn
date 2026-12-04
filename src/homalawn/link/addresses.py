@@ -26,7 +26,11 @@ def normalize(raw: str) -> str:
         raise ValueError(f"{raw!r} is not a host name or an IP address; give the host only, e.g. pixel-8 or 100.101.102.103.")
     host, port = s, None
     if s.startswith("["):
+        if "]" not in s:
+            raise ValueError(f"{raw!r} is not a valid IPv6 address.")
         host, _, rest = s[1:].partition("]")
+        if rest and not rest.startswith(":"):
+            raise ValueError(f"{raw!r} is not a valid IPv6 address.")
         port = rest[1:] if rest.startswith(":") else None
     elif s.count(":") == 1:
         host, port = s.split(":")
@@ -51,8 +55,13 @@ def normalize(raw: str) -> str:
 
 
 def is_tailscale(host: str) -> bool:
+    s = (host or "").strip()
+    if s.startswith("["):
+        s, _, _ = s[1:].partition("]")
+    elif s.count(":") == 1:
+        s, _ = s.split(":", 1)
     try:
-        ip = ipaddress.ip_address(host.strip("[]"))
+        ip = ipaddress.ip_address(s)
     except ValueError:
         return False
     return ip in (_TS4 if ip.version == 4 else _TS6)

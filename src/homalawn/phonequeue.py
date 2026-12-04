@@ -12,12 +12,22 @@ from dataclasses import asdict, dataclass
 
 
 def pid_alive(pid: int) -> bool:
+    if pid <= 1:
+        return False
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
     except PermissionError:
         return True
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as f:
+            stat = f.read()
+        rparen = stat.rfind(b")")
+        if rparen != -1 and stat[rparen + 2:rparen + 3] == b"Z":
+            return False
+    except OSError:
+        pass
     return True
 
 

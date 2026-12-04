@@ -5,10 +5,12 @@ Description=Homa Lawn phone service
 # session up, before graphical-session.target. Started earlier, `omarchy` finds no themes.
 PartOf=graphical-session.target
 After=graphical-session.target
+After=wayland-session-waitenv.service
 
 [Service]
 ExecStart=%h/.local/bin/homalawn serve
 Restart=on-failure
+RestartSec=5
 
 [Install]
 WantedBy=graphical-session.target

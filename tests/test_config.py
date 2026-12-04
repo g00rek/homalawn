@@ -38,3 +38,11 @@ def test_other_settings_survive_homalawn_saves(tmp_path, monkeypatch):
     assert raw["profiles"] == [{"name": "x"}]
     assert (tmp_path / "c.toml").read_text().startswith("# homalawn settings.")
     assert (tmp_path / "c.toml").read_text().count("# homalawn settings.") == 1
+
+
+def test_package_setting_round_trips_on_save(tmp_path, monkeypatch):
+    monkeypatch.delenv("HOMALAWN_PACKAGE", raising=False)
+    monkeypatch.setenv("HOMALAWN_CONFIG", str(tmp_path / "c.toml"))
+    config.save(config.Config(serial="emu-1", package="app.homalawn.debug"))
+    loaded = config.load()
+    assert (loaded.serial, loaded.package) == ("emu-1", "app.homalawn.debug")

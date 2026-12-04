@@ -99,26 +99,37 @@ class Conn:
         req: dict[str, Any] = {"id": self._n, "method": method}
         if params is not None:
             req["params"] = params
+        prev_timeout = self.sock.gettimeout() if timeout is not None else None
         if timeout is not None:
             self.sock.settimeout(timeout)
         out = json.dumps(req).encode() + b"\n"
         if blob is not None:
             out += json.dumps({"id": self._n, "blob": len(blob)}).encode() + b"\n"
         try:
-            self.sock.sendall(out)
-            if blob:
-                self.sock.sendall(blob)
-        except OSError:
-            # the phone may have refused before reading the blob (e.g. not_paired) and hung up;
-            # its answer can still be waiting to be read
+            try:
+                self.sock.sendall(out)
+                if blob:
+                    self.sock.sendall(blob)
+            except OSError:
+                # the phone may have refused before reading the blob (e.g. not_paired, bad_offset) and
+                # hung up; read its answer if buffered, then close this half-written connection so a
+                # caller retrying on LinkTransport opens a clean socket
+                msg = self._read_msg_or_none()
+                self.close()
+                if msg is None:
+                    raise
+                return self._answer(msg)
             msg = self._read_msg_or_none()
             if msg is None:
-                raise
+                self.close()
+                raise ConnectionError("the phone closed the connection")
             return self._answer(msg)
-        msg = self._read_msg_or_none()
-        if msg is None:
-            raise ConnectionError("the phone closed the connection")
-        return self._answer(msg)
+        finally:
+            if timeout is not None:
+                try:
+                    self.sock.settimeout(prev_timeout)
+                except OSError:
+                    pass
 
     def _read_msg_or_none(self) -> dict | None:
         try:

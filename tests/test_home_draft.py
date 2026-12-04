@@ -218,3 +218,11 @@ def test_label_gap_follows_a_bigger_icon_in_the_draft():
 def test_no_label_gap_from_a_phone_without_patch_0025():
     assert run("out(D.labelGap({screen:{density:3},icon:{size:10},workspace:{}},"
                "{grid:[4,5],icon_scale:1,label_scale:1,label_gap_dp:2},null))") is None
+
+
+def test_adding_an_empty_screen_counts_as_a_change_until_discarded():
+    got = run("""
+      const s=D.fromHome(HOME);
+      const r=D.addScreen(s);
+      out({changes:D.changes(r.draft,s), screens:r.draft.screens.length})""")
+    assert got == {"changes": 1, "screens": 3}

@@ -574,6 +574,21 @@ def link_pair(say, t: AdbTransport, hosts: list[str], port: int, *, pair, connec
                          + ": keep the phone on the same network as this computer with Homa Lawn running, then run "
                            "setup again.")
     addr = fmt_host(host, port)
+    try:
+        ping = t.call("launcher.ping")
+    except TransportError:
+        ping = {}
+    adb_fp = ping.get("link_fp") if isinstance(ping, dict) and identity.is_device_id(ping.get("link_fp")) else None
+    adb_did = ping.get("device_id") if isinstance(ping, dict) and identity.is_device_id(ping.get("device_id")) else None
+
+    def verify_adb_peer(peer_fp: str, outcome: dict) -> None:
+        if adb_fp and peer_fp != adb_fp:
+            raise pairing.PairError(f"Stopped: the device answering at {addr} does not match the phone on adb. "
+                                    "Nothing was paired.")
+        did = outcome.get("device_id") if isinstance(outcome, dict) else None
+        if adb_did and did and did != adb_did:
+            raise pairing.PairError(f"Stopped: the device answering at {addr} is not the phone on adb. "
+                                    "Nothing was paired.")
 
     def show_words(words):
         say("Words: " + " ".join(words))
@@ -583,8 +598,12 @@ def link_pair(say, t: AdbTransport, hosts: list[str], port: int, *, pair, connec
         if not msg.startswith(("Confirm on the phone", "Pairing with the phone at")):
             say(msg)
 
+    pair_kw = {"verify_peer": verify_adb_peer}
     try:
-        peer = pair(host, port, confirm=lambda words: True, say=quiet, show_words=show_words)
+        try:
+            peer = pair(host, port, confirm=lambda words: True, say=quiet, show_words=show_words, **pair_kw)
+        except TypeError:  # test stand-ins that accept the minimal signature
+            peer = pair(host, port, confirm=lambda words: True, say=quiet, show_words=show_words)
     except pairing.PairError as e:
         msg = str(e)
         if msg == pairing._PHONE_SAYS["notifications_off"]:

@@ -97,6 +97,9 @@ Item {
     return out
   }
 
+  readonly property var presence: ({ here: true })
+  Component.onDestruction: presence.here = false
+
   onPhoneChanged: { askingUnpair = false; askingUpdate = false; addrError = ""; loadAddresses() }
   Component.onCompleted: loadAddresses()
   Connections {
@@ -107,24 +110,25 @@ Item {
   function loadAddresses() {
     if (!backend || !phone || !backend.connected) { addrRows = []; addrRead = false; return }
     var who = phone
+    var presence = page.presence
     backend.call("phone.addresses", { phone: who }, function (err, result) {
-      if (who !== page.phone) return
+      if (!presence.here || who !== page.phone) return
       page.addrError = err ? (err.message || err.code) : ""
       if (!err) { page.addrRows = result.addresses; page.addrRead = true; page.keepDraft(page.addrDraft) }
     })
   }
   // The draft stays on the connection while it differs from what is saved.
   function keepDraft(list) {
-    if (!backend || !phone) return
+    if (!backend || !phone || !addrRead) return
     var all = Object.assign({}, backend.addressDrafts || {})
-    if (addrRead && JSON.stringify(list) === JSON.stringify(addrSaved)) delete all[phone]
+    if (JSON.stringify(list) === JSON.stringify(addrSaved)) delete all[phone]
     else all[phone] = list.slice()
     backend.addressDrafts = all
   }
   // The text in the box joins the draft; the service says what is wrong with it when Apply is pressed.
   function addAddress(text) {
     var t = String(text).trim()
-    if (t === "") return false
+    if (t === "" || !addrRead) return false
     addrError = ""
     if (addrDraft.indexOf(t) < 0) keepDraft(addrDraft.concat([t]))
     return true
@@ -143,7 +147,9 @@ Item {
     addrSaving = true
     var who = phone
     var sent = addrDraft.slice()
+    var presence = page.presence
     backend.call("phone.addresses_set", { phone: who, addresses: sent }, function (err, result) {
+      if (!presence.here) return
       page.addrSaving = false
       if (who !== page.phone) return
       if (err) { page.addrError = err.message || err.code; return }
@@ -162,7 +168,9 @@ Item {
     if (!askingUnpair) { askingUnpair = true; return true }
     askingUnpair = false
     unpairing = true
+    var presence = page.presence
     backend.call("phone.unpair", { phone: phone }, function (err, result) {
+      if (!presence.here) return
       page.unpairing = false
       if (host) host.showToast(err ? (err.message || err.code) : result.message)
     })
@@ -183,7 +191,9 @@ Item {
     if (!backend || !online || updating || busy) return false
     askingUpdate = false
     updating = true
+    var presence = page.presence
     backend.call("app.update", { phone: phone }, function (err, result) {
+      if (!presence.here) return
       page.updating = false
       if (host) {
         host.showToast(err ? (err.message || err.code) : (result && result.text ? result.text : "Updated."))

@@ -172,3 +172,10 @@ def test_release_session_leaves_every_line():
     assert q.release_session("s2") is False   # on no line any more
     st = q.status()
     assert st["a"]["waiting"] == [] and st["a"]["holder"]["session"] == "s1" and st["b"]["holder"] is None
+
+
+def test_pid_alive_rejects_non_user_pids():
+    from homalawn.phonequeue import pid_alive
+    assert pid_alive(-1) is False
+    assert pid_alive(0) is False
+    assert pid_alive(1) is False

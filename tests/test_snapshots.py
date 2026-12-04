@@ -131,3 +131,21 @@ def test_annotate_refuses_unknown_sections_and_ignores_missing_snapshots():
     snapshots.save("x", {"f": b"x"})
     with pytest.raises(ValueError):
         snapshots.annotate("x", section="look")
+
+
+@pytest.mark.parametrize("bad", ["/tmp/evil.db", "../outside.db", "sub/a.db", "..", ".", "", "a\\b.db"])
+def test_save_rejects_file_names_outside_snapshot_folder(tmp_path, bad):
+    victim = tmp_path / "outside.db"
+    victim.write_bytes(b"safe")
+    with pytest.raises(ValueError, match="invalid snapshot file name"):
+        snapshots.save("snap", {bad: b"SQLite format 3\x00overwrite"})
+    assert victim.read_bytes() == b"safe"
+    assert not (snapshots.root() / "snap").exists()
+
+
+def test_snapshot_folders_and_files_are_private():
+    d = snapshots.save("priv", {"launcher.db": b"secret"}, device="link:abc")
+    assert (snapshots.root().stat().st_mode & 0o777) == 0o700
+    assert (d.stat().st_mode & 0o777) == 0o700
+    assert ((d / "launcher.db").stat().st_mode & 0o777) == 0o600
+    assert ((d / "meta.json").stat().st_mode & 0o777) == 0o600

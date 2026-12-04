@@ -61,11 +61,12 @@ def _main(ctx: typer.Context,
                                        help="Print the version of homalawn and exit")):
     if via is not None and via not in ("adb", "link"):
         raise typer.BadParameter("must be adb or link", param_hint="--via")
-    try:
-        addresses.migrate_config_hosts()
-    except Exception as e:
-        _say_err(f"Cannot move the phone addresses out of config.toml: {e}")
-        raise typer.Exit(1)
+    if ctx.invoked_subcommand != "desktop":
+        try:
+            addresses.migrate_config_hosts()
+        except Exception as e:
+            _say_err(f"Cannot move the phone addresses out of config.toml: {e}")
+            raise typer.Exit(1)
     old = _state.get("s")
     if old is not None:
         old.reset()
@@ -211,7 +212,13 @@ def layout_get(as_json: bool = typer.Option(False, "--json", help="Print the ful
 def layout_apply(file: Path = typer.Argument(..., exists=True, readable=True, dir_okay=False, metavar="FILE",
                                              help="A layout JSON file, in the shape `layout get --json` prints")):
     """Replace the home screen with a layout JSON file (snapshot taken first)."""
-    _show(_do(ops.layout_apply, json.loads(file.read_text())))
+    try:
+        data = json.loads(file.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
+        raise _fail(f"{file} is not valid JSON: {e}")
+    if not isinstance(data, dict):
+        raise _fail(f"{file} must contain a JSON object in the shape `layout get --json` prints.")
+    _show(_do(ops.layout_apply, data))
 
 
 @app.command()
@@ -428,19 +435,32 @@ def pair(host: str = typer.Argument(None, metavar="[HOST[:PORT]]",
                                     help="The phone's address, port 47100 by default; looked for on this network "
                                          "when left out"),
          name: str = typer.Option(None, "--name", help="How the phone shows this computer (default: its host name)")):
-    """Pair this computer with the phone: both screens show four words; Accept on the phone if they match."""
+    """Pair this computer with the phone: both screens show four words; confirm on both if they match."""
+    import sys
     from .link import identity, pairing, wire
 
-    # the phone's Accept is the only confirmation (owner decision 2026-10-12): the person compares the
-    # words printed here with the phone's before tapping it; a second question here is a later gate
-    h, port = wire.parse_host(host) if host else _find_phone_for_pairing()
+    try:
+        h, port = wire.parse_host(host) if host else _find_phone_for_pairing()
+    except ValueError as e:
+        raise _fail(f"{host} is not a phone address ({e}).")
 
     def show_words(words):
         typer.echo("")
         typer.echo("Words: " + typer.style("  ".join(words), bold=True))
 
+    def ask_here(words: list[str]) -> bool:
+        typer.echo("Did the phone show these same four words? [Y/n]: ", nl=False)
+        if sys.stdin.closed:
+            return False
+        line = sys.stdin.readline()
+        if line == "":  # EOF: no person answered on this computer
+            typer.echo("")
+            return False
+        ans = line.strip().lower()
+        return ans in ("", "y", "yes")
+
     try:
-        peer = pairing.pair(h, port, name=name, confirm=lambda words: True, show_words=show_words,
+        peer = pairing.pair(h, port, name=name, confirm=ask_here, show_words=show_words,
                             say=lambda m: typer.echo(m, err=False))
     except KeyboardInterrupt:
         raise _fail("\nStopped. Nothing was paired.")
@@ -813,9 +833,10 @@ def desktop_install(no_agents: bool = typer.Option(False, "--no-agents",
     bar, and adds Homa Lawn's tool server to the coding agents installed here (skip with
     --no-agents)."""
     from . import agents, desktop
-    # recorded before the service starts: its agent loop runs at once and reads this choice
-    agents.set_auto_add(not no_agents)
     try:
+        desktop.preflight()
+        # recorded before the service starts: its agent loop runs at once and reads this choice
+        agents.set_auto_add(not no_agents)
         desktop.install(Path.home(), exe=desktop.default_exe(), say=typer.echo)
     except desktop.DesktopError as e:
         raise _fail(str(e))
@@ -845,8 +866,10 @@ def desktop_uninstall():
         raise _fail(str(e))
     for line in agents.unregister_all():
         typer.echo(line)
-    for line in desktop.kept_lines(Path.home(), cfg=config.path().parent, data=snapshots.root().parent,
-                                   state=env.state_dir(), cache=release.cache_dir().parent):
+    cpath = config.path(migrate=False)
+    for line in desktop.kept_lines(Path.home(), cfg=cpath.parent, cfg_file=cpath,
+                                   data=snapshots.root(migrate=False).parent,
+                                   state=env.state_dir(migrate=False), cache=release.cache_dir().parent):
         typer.echo(line)
 
 

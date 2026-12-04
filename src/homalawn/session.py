@@ -1,12 +1,16 @@
 """High-level launcher operations: read, validate, apply with snapshot + rollback, undo."""
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import json
 import os
 import re
 import sqlite3
 import tempfile
+import threading
 import time
+from pathlib import Path
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 
@@ -97,13 +101,83 @@ def set_home_hint(serial: str | None = None, package: str | None = None) -> str:
             f"`adb -s {serial} shell cmd package set-home-activity {appid.launcher(package or appid.RELEASE)}`)")
 
 
+_SNAP_LOCK = threading.Lock()
+_WALLPAPER_LOCK = threading.Lock()
+
+
 def _wallpaper_record_path():
     return snapshots.root().parent / WALLPAPER_RECORD
 
 
-def forget_wallpaper() -> None:
-    """Drop the record of the picture homalawn set; the next backup reads the phone again."""
-    _wallpaper_record_path().unlink(missing_ok=True)
+def _held_snap_name(base: str, key: str) -> str:
+    existing_dev = snapshots.device_of(base)
+    if existing_dev is None or existing_dev == key:
+        return base
+    tag = hashlib.sha256(key.encode()).hexdigest()[:12]
+    return f"{base}-{tag}"
+
+
+def forget_wallpaper(device: str | None = None) -> None:
+    """Drop the record of the picture homalawn set (for `device`, or all when None); the next backup
+    reads the phone again."""
+    with _WALLPAPER_LOCK:
+        path = _wallpaper_record_path()
+        if device is None:
+            path.unlink(missing_ok=True)
+            return
+        try:
+            raw = json.loads(path.read_text())
+        except (OSError, ValueError):
+            return
+        if not isinstance(raw, dict):
+            path.unlink(missing_ok=True)
+            return
+        if isinstance(raw.get("devices"), dict):
+            raw["devices"].pop(device, None)
+            if not raw["devices"]:
+                path.unlink(missing_ok=True)
+                return
+            _write_wallpaper_records(path, raw["devices"])
+        elif raw.get("device") == device:
+            path.unlink(missing_ok=True)
+
+
+def _read_wallpaper_records(path: Path) -> dict[str, dict]:
+    try:
+        raw = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    if isinstance(raw.get("devices"), dict):
+        out = {k: dict(v) for k, v in raw["devices"].items() if isinstance(k, str) and isinstance(v, dict)}
+        dev = raw.get("device")
+        if isinstance(dev, str) and dev and dev not in out:
+            out[dev] = {k: v for k, v in raw.items() if k != "devices"}
+        return out
+    dev = raw.get("device")
+    if isinstance(dev, str) and dev:
+        return {dev: dict(raw)}
+    return {}
+
+
+def _write_wallpaper_records(path: Path, devices: dict[str, dict], active_key: str | None = None) -> None:
+    path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+    if len(devices) == 1:
+        payload = dict(next(iter(devices.values())))
+    else:
+        chosen = active_key if active_key in devices else next(iter(devices))
+        payload = {**devices[chosen], "devices": devices}
+    fd, tmp_s = tempfile.mkstemp(prefix=".wallpaper-set.", suffix=".tmp", dir=str(path.parent))
+    tmp = Path(tmp_s)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(payload, f)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def parse_spec(spec: str) -> tuple[str, str | None]:
@@ -175,12 +249,19 @@ class Launcher:
     # -- info ---------------------------------------------------------------
     def db_name(self) -> str:
         if self._db is None:
-            db = self.transport.call("launcher.ping").get("db")
+            ping = self.transport.call("launcher.ping")
+            db = ping.get("db") if isinstance(ping, dict) else None
             if not db:  # nothing has opened the home screen in this process yet: have it opened
                 self.wait_loaded()
-                db = self._ensure_loaded().get("db") or self.transport.call("launcher.ping").get("db")
+                ensured = self._ensure_loaded()
+                db = (ensured.get("db") if isinstance(ensured, dict) else None)
+                if not db:
+                    ping = self.transport.call("launcher.ping")
+                    db = ping.get("db") if isinstance(ping, dict) else None
             if not db:
                 raise TransportError("Homa Lawn has not opened its home screen yet")
+            if not snapshots.valid_file_name(db):
+                raise TransportError("the phone sent an invalid launcher database name")
             self._db = db
         return self._db
 
@@ -312,17 +393,11 @@ class Launcher:
 
     # -- reading ------------------------------------------------------------
     def _with_local_db(self, data: bytes, fn):
-        fd, tmp = tempfile.mkstemp(suffix=".db")
-        try:
-            with os.fdopen(fd, "wb") as f:
+        with tempfile.TemporaryDirectory(prefix="homalawn-db-") as d:
+            tmp = os.path.join(d, "launcher.db")
+            with open(tmp, "wb") as f:
                 f.write(data)
             return fn(tmp)
-        finally:
-            for suf in ("",) + SIDECARS:
-                try:
-                    os.unlink(tmp + suf)
-                except FileNotFoundError:
-                    pass
 
     def _export(self) -> tuple[str, bytes]:
         """(db name, bytes): a consistent single-file copy of the live launcher DB, made by Lawnchair
@@ -468,11 +543,22 @@ class Launcher:
         return out
 
     def _unique(self, make) -> str:
-        name = make()
-        while name in snapshots.list_():  # same-second collision: never overwrite a snapshot
-            time.sleep(0.25)
-            name = make()
-        return name
+        with _SNAP_LOCK:
+            base = make()
+            existing = set(snapshots.list_())
+            r = snapshots.root()
+            r.mkdir(parents=True, mode=0o700, exist_ok=True)
+            n = 1
+            cand = base
+            while True:
+                if cand not in existing:
+                    try:
+                        (r / cand).mkdir(mode=0o700, exist_ok=False)
+                        return cand
+                    except FileExistsError:
+                        pass
+                n += 1
+                cand = f"{base}-{n}"
 
     def _check_layout(self, layout: dict, known_components: set[str] | None, current: dict | None = None) -> None:
         cols, rows = self.grid()
@@ -840,12 +926,10 @@ class Launcher:
 
     def _wallpaper_record(self) -> dict:
         """The record of the pictures homalawn set last on THIS phone ({} for another one)."""
-        try:
-            rec = json.loads(_wallpaper_record_path().read_text())
-        except (OSError, ValueError):
-            return {}
         key = self.device_key()
-        return rec if isinstance(rec, dict) and key is not None and rec.get("device") == key else {}
+        if key is None:
+            return {}
+        return _read_wallpaper_records(_wallpaper_record_path()).get(key, {})
 
     def _held_wallpaper(self, part: str = "home", info: dict | None = None) -> bytes | None:
         """The picture homalawn set last on the home (or lock) screen, when the phone still shows
@@ -874,31 +958,40 @@ class Launcher:
             return
         if info is None:
             info = self._wallpaper_info()
-        rec = self._wallpaper_record()
-        rec["device"] = key
-        try:
-            for part, data in pictures.items():
-                id_key, snap_key, held = _HELD[part]
-                rec.pop(id_key, None)
-                rec.pop(snap_key, None)
-                wid = self._wallpaper_id(info, part)
-                if data and wid is not None and wid >= 0:
-                    fname = LOCK_WALLPAPER_FILE if part == "lock" else WALLPAPER_FILE
-                    snapshots.save(held, {fname: data}, device=key)
-                    rec[id_key], rec[snap_key] = wid, held
-            for part, wid in (moved or {}).items():
-                if rec.get(_HELD[part][1]):
-                    rec[_HELD[part][0]] = wid
-            if not any(rec.get(_HELD[p][1]) for p in _HELD):
-                forget_wallpaper()
-                return
+        with _WALLPAPER_LOCK:
             path = _wallpaper_record_path()
-            path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(rec))
-            os.replace(tmp, path)
-        except OSError:
-            forget_wallpaper()  # without the record the next backup just asks the phone
+            all_recs = _read_wallpaper_records(path)
+            rec = dict(all_recs.get(key, {}))
+            rec["device"] = key
+            try:
+                for part, data in pictures.items():
+                    id_key, snap_key, held_base = _HELD[part]
+                    rec.pop(id_key, None)
+                    rec.pop(snap_key, None)
+                    wid = self._wallpaper_id(info, part)
+                    if data and wid is not None and wid >= 0:
+                        fname = LOCK_WALLPAPER_FILE if part == "lock" else WALLPAPER_FILE
+                        held = _held_snap_name(held_base, key)
+                        snapshots.save(held, {fname: data}, device=key)
+                        rec[id_key], rec[snap_key] = wid, held
+                for part, wid in (moved or {}).items():
+                    if rec.get(_HELD[part][1]):
+                        rec[_HELD[part][0]] = wid
+                if not any(rec.get(_HELD[p][1]) for p in _HELD):
+                    all_recs.pop(key, None)
+                else:
+                    all_recs[key] = rec
+                if not all_recs:
+                    path.unlink(missing_ok=True)
+                else:
+                    _write_wallpaper_records(path, all_recs, active_key=key)
+            except OSError:
+                all_recs.pop(key, None)
+                if not all_recs:
+                    path.unlink(missing_ok=True)
+                else:
+                    with contextlib.suppress(OSError):
+                        _write_wallpaper_records(path, all_recs)
 
     def _call_backup(self, notify=None, part: str = "home", info: dict | None = None) -> bytes:
         held = self._held_wallpaper(part, info)

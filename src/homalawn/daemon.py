@@ -330,6 +330,8 @@ class Service:
             chat = chat_mod.Chat(default=lambda: self.agents.omarchy_default())
         self.chat = chat
         self.chat.on_change = self._chat_changed
+        self.chat.on_finish = self._release_session
+        self._chat_lock = asyncio.Lock()
         self.started = time.time()
         self.phones: dict[str, Phone] = {}
         self.looks: dict[str, lookconf.LookSettings] = {}
@@ -629,21 +631,24 @@ class Service:
         ph.failures = 0
         ph.wake.set()
 
-    def _changed(self) -> None:
-        line = _encode({"event": "state", "state": self.state()})
+    def _push_line(self, line: bytes) -> None:
         for w in list(self._subscribers):
             if w.is_closing():
                 self._subscribers.discard(w)
+                continue
+            tr = getattr(w, "transport", None)
+            if tr is not None and hasattr(tr, "get_write_buffer_size") and tr.get_write_buffer_size() > MAX_LINE:
+                self._subscribers.discard(w)
+                with contextlib.suppress(Exception):
+                    w.close()
                 continue
             w.write(line)
 
+    def _changed(self) -> None:
+        self._push_line(_encode({"event": "state", "state": self.state()}))
+
     def _chat_changed(self) -> None:
-        line = _encode({"event": "chat", "chat": self.chat.snapshot()})
-        for w in list(self._subscribers):
-            if w.is_closing():
-                self._subscribers.discard(w)
-                continue
-            w.write(line)
+        self._push_line(_encode({"event": "chat", "chat": self.chat.snapshot()}))
 
     def _read_current(self) -> dict:
         try:
@@ -1405,6 +1410,7 @@ class Service:
             await asyncio.to_thread(lookconf.save, dict(self.looks), self.look_path)
         ph.error, ph.error_code = None, None
         ph.pick_undo = None                  # undo after this no longer means "take the phone's pick back"
+        ph.choice = None                     # nor re-apply a stale failed phone choice
         if self._walls and ph.connected:
             self._spawn(self._push_walls(ph))
         out = {"look": settings.to_dict(), "text": None, "notes": []}
@@ -1659,25 +1665,30 @@ class Service:
             phone = None
         else:
             phone = self._phone({"phone": name})
-        who = await asyncio.to_thread(self.chat.agent)
-        try:
-            return await self.chat.send(text, phone and phone.fp, who, phone and phone.name)
-        except ChatError as e:
-            raise Fail(e.code, str(e))
+        async with self._chat_lock:
+            who = await asyncio.to_thread(self.chat.agent)
+            try:
+                return await self.chat.send(text, phone and phone.fp, who, phone and phone.name)
+            except ChatError as e:
+                raise Fail(e.code, str(e))
 
     async def m_chat_cancel(self, params, writer):
         """Stop the answer being written (the agent's process group is ended); the chat's phone reservations end."""
-        r = {"cancelled": await self.chat.cancel()}
-        self._release_session(f"chat:{self.chat.conversation}")
-        return r
+        async with self._chat_lock:
+            conv = self.chat.conversation
+            r = {"cancelled": await self.chat.cancel()}
+            self._release_session(f"chat:{conv}")
+            return r
 
     async def m_chat_new(self, params, writer):
         """Start over: a running answer is stopped and the conversation forgotten."""
-        await self.chat.cancel()
-        self._release_session(f"chat:{self.chat.conversation}")
-        self.chat.new()
-        await asyncio.to_thread(self.chat.agent)
-        return self.chat.snapshot()
+        async with self._chat_lock:
+            conv = self.chat.conversation
+            await self.chat.cancel()
+            self._release_session(f"chat:{conv}")
+            self.chat.new()
+            await asyncio.to_thread(self.chat.agent)
+            return self.chat.snapshot()
 
     async def m_service_info(self, params, writer):
         if self._version is None:
@@ -1790,22 +1801,43 @@ class Service:
         except ValueError:
             raise Fail("invalid", f"{host} is not a phone address.")
         stop, conns, ended = threading.Event(), [], threading.Event()
-        self._pairing = (stop, conns, ended)
+        confirmed = threading.Event()
+        wake = threading.Event()
+        self._pairing = (stop, conns, ended, confirmed, wake, [])
         loop = asyncio.get_running_loop()
         emit = lambda **p: loop.call_soon_threadsafe(self._pair_event, p)
-        words: list[str] = []
+        words: list[str] = self._pairing[5]
+        waiting_confirm = [False]
 
         def show(w) -> None:
             words[:] = w
-            emit(stage="words", words=list(words))
+            emit(stage="words", words=list(words), confirmed=confirmed.is_set())
 
         def say(m: str) -> None:
             # once the words are up, the next message keeps them (the window shows the latest stage)
-            emit(stage="waiting", words=list(words), message=m) if words else emit(stage="opening", message=m)
+            if words:
+                emit(stage="waiting", words=list(words), message=m, confirmed=confirmed.is_set())
+            else:
+                emit(stage="opening", message=m, confirmed=False)
+
+        def confirm_here(w: list[str]) -> bool:
+            if confirmed.is_set():
+                return not stop.is_set()
+            waiting_confirm[0] = True
+            emit(stage="confirm", words=list(w), confirmed=False,
+                 message="Accepted on the phone. Click Confirm if both screens showed these four words.")
+            deadline = time_mod.monotonic() + pairing.WAIT_S
+            while not stop.is_set() and not confirmed.is_set():
+                left = deadline - time_mod.monotonic()
+                if left <= 0:
+                    return False
+                wake.wait(min(left, 0.5))
+                wake.clear()
+            return confirmed.is_set() and not stop.is_set()
 
         def work() -> dict:
             try:
-                peer = pairing.pair(h, port, confirm=lambda w: True, say=say, show_words=show,
+                peer = pairing.pair(h, port, confirm=confirm_here, say=say, show_words=show,
                                     stop=stop, on_conn=conns.append)
                 return {"stage": "done", "phone": peer.fp}
             except Exception as e:
@@ -1982,6 +2014,18 @@ class Service:
         self._served(entry)
         return True
 
+    async def m_pair_confirm(self, params, writer):
+        if self._pairing is None or self._pairing[2].is_set() or len(self._pairing) < 6:
+            return {"confirmed": False}
+        stop, _, _, confirmed, wake, words = self._pairing
+        if stop.is_set() or not words:
+            return {"confirmed": False}
+        confirmed.set()
+        wake.set()
+        self._pair_event({"stage": "waiting", "words": list(words), "confirmed": True,
+                          "message": "Confirmed here. Tap Accept on the phone if you have not yet."})
+        return {"confirmed": True}
+
     async def m_pair_cancel(self, params, writer):
         return {"cancelled": self._stop_pairing()}
 
@@ -1991,18 +2035,17 @@ class Service:
         none runs or it has already ended."""
         if self._pairing is None or self._pairing[2].is_set():
             return False
-        stop, conns, _ = self._pairing
+        stop, conns = self._pairing[0], self._pairing[1]
         stop.set()
+        if len(self._pairing) >= 5:
+            self._pairing[4].set()
         for c in list(conns):
             with contextlib.suppress(Exception):
                 c.sock.shutdown(socket.SHUT_RDWR)
         return True
 
     def _pair_event(self, p: dict) -> None:
-        line = _encode({"event": "pair", "pair": p})
-        for w in list(self._subscribers):
-            if not w.is_closing():
-                w.write(line)
+        self._push_line(_encode({"event": "pair", "pair": p}))
 
     METHODS = {"subscribe": m_subscribe, "phones": m_phones, "themes.list": m_themes_list,
                "look.get": m_look_get, "look.gradients": m_look_gradients, "look.set": m_look_set,
@@ -2016,7 +2059,7 @@ class Service:
                "agents.changes": m_agents_changes, "recipes.list": m_recipes_list,
                "chat.history": m_chat_history, "chat.send": m_chat_send, "chat.cancel": m_chat_cancel,
                "chat.new": m_chat_new, "pair.find": m_pair_find, "pair.start": m_pair_start,
-               "pair.cancel": m_pair_cancel, "phone.unpair": m_phone_unpair,
+               "pair.confirm": m_pair_confirm, "pair.cancel": m_pair_cancel, "phone.unpair": m_phone_unpair,
                "phone.addresses": m_phone_addresses, "phone.addresses_set": m_phone_addresses_set,
                "app.serve": m_app_serve, "app.serve_stop": m_app_serve_stop,
                "queue.claim": m_queue_claim, "queue.touch": m_queue_touch,

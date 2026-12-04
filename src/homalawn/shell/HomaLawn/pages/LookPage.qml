@@ -230,14 +230,15 @@ Item {
     var presence = page.presence
     backend.call("look.gradients", { theme: parts[0], w: Number(parts[1]), h: Number(parts[2]) }, function (err, result) {
       if (!presence.here) return
-      var cache = Object.assign({}, page.gradCache)
-      cache[key] = err || !Array.isArray(result) ? [] : result
-      page.gradCache = cache
       if (err) {
         var again = Object.assign({}, page.gradAsked)
         delete again[key]
         page.gradAsked = again
+        return
       }
+      var cache = Object.assign({}, page.gradCache)
+      cache[key] = Array.isArray(result) ? result : []
+      page.gradCache = cache
     })
   }
   // The answer the page needs now: the screen's size (a gradient never scrolls).
