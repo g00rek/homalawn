@@ -3,5 +3,9 @@ lawnchair/
 __pycache__/
 *.apk
 build/
+dist/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
 .superpowers/
 .claude/

@@ -39,7 +39,7 @@ The animation follows Android's animation speed. Make it shorter:
 
 | Message | What it means |
 |---|---|
-| `phone_busy`: "<phone> is in use by <session> (since 14:05). phone_claim waits for it." | Another agent session holds the phone. The agent calls `phone_claim` and waits in line; it does not work around it. The holder is named by its Herdr tab or folder. The reservation ends by itself when that session ends or after 10 minutes without an action; `homalawn queue` shows who holds each phone. |
+| `phone_busy`: "<phone> is in use by <session> (since 14:05). phone_claim waits for it." | Another agent session holds the phone. The agent calls `phone_claim` and waits in line; it does not work around it. The holder is named by its terminal tab (e.g. Herdr) or folder. The reservation ends by itself when that session ends or after 10 minutes without an action; `homalawn queue` shows who holds each phone. |
 | `queue_down`: "The Homa Lawn service is not running, so the phone cannot be reserved" | An agent's phone action needs the service. Start it with `homalawn desktop install` (or `homalawn serve`). Commands you type yourself do not need it. |
 
 ## No phone is found

@@ -90,7 +90,7 @@ the Homa Lawn service keeps one queue for each phone.
   `phone_queue` (`homalawn queue`) shows who holds each phone and who waits.
 - **It also happens by itself.** Any phone action by an agent on a free phone reserves it. On a phone
   another session holds, the action fails with `phone_busy` and names the holder: the name of its
-  Herdr tab, or its folder ("Homa Lawn chat" for the window's chat). An MCP server and the commands
+  Herdr tab (a terminal manager, when used), or its folder ("Homa Lawn chat" for the window's chat). An MCP server and the commands
   one Claude Code session runs count as one session. The agent is told to call `phone_claim` and never to work around it.
 - **It frees itself.** The reservation ends when the holding session's process ends, or after 10
   minutes without an action.
@@ -111,9 +111,9 @@ a picture) and opens that app's share screen with it, for example `--app com.ins
 `--text` goes along as the shared text. You finish the post in the app. A big file goes over the
 link in pieces of 8 MiB, and every piece keeps the phone reserved, so a long film never loses it.
 Sharing goes over Homa Lawn's link only: over adb it says the link does not answer and sends nothing.
-It needs a phone app with this feature (the next release); an older app
-says it is too old and nothing is copied. If the app is not on the phone or takes no such file, it
-says so.
+It needs phone build 364 or newer (patch 0039), Homa Lawn set as the default home app, and the phone
+unlocked; an older app says it is too old and nothing is copied. If the app is not on the phone or
+takes no such file, it says so.
 
 ## Installing a test app
 
