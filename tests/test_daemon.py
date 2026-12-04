@@ -1084,9 +1084,9 @@ def test_existing_socket_folder_of_another_user_is_refused(tmp_path, monkeypatch
 
 def test_existing_private_socket_folder_is_used(tmp_path):
     svc, _, _ = make(tmp_path)
-    base = tmp_path if len(str(tmp_path)) <= 60 else _sock_for(tmp_path).parent.parent
+    base = tmp_path if len(str(tmp_path / "mine" / "x.sock")) <= 95 else _sock_for(tmp_path).parent.parent
     folder = base / "mine"
-    folder.mkdir(mode=0o700)
+    folder.mkdir(parents=True, mode=0o700)
     folder.chmod(0o700)
     svc.socket_path = folder / "x.sock"
 

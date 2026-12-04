@@ -164,6 +164,7 @@ def agent_state(tmp_path, monkeypatch):
 
 
 def test_cli_says_each_step_names_the_agents_and_what_next(monkeypatch, agent_state):
+    monkeypatch.setattr(desktop, "preflight", lambda *a, **k: None)
     monkeypatch.setattr(desktop, "install", _says("one", "two"))
     monkeypatch.setattr(agents, "installed_names", lambda: ["Claude Code", "Codex"])
     monkeypatch.setattr(agents, "sync", lambda: ["agent-added"])
@@ -179,6 +180,7 @@ def test_cli_says_each_step_names_the_agents_and_what_next(monkeypatch, agent_st
 
 
 def test_cli_no_agents_touches_no_agent_and_keeps_the_service_from_it(monkeypatch, agent_state):
+    monkeypatch.setattr(desktop, "preflight", lambda *a, **k: None)
     monkeypatch.setattr(desktop, "install", _says("one"))
     monkeypatch.setattr(agents, "_register", lambda a, run: pytest.fail("an agent was registered"))
     r = CliRunner().invoke(cli.app, ["desktop", "install", "--no-agents"])
@@ -201,6 +203,7 @@ def test_cli_no_agents_is_recorded_before_the_service_starts(monkeypatch, agent_
         assert agents.auto_add() is False        # the choice is on disk before the service runs
         assert agents.sync() == []               # what the service's agent loop does on start
         return []
+    monkeypatch.setattr(desktop, "preflight", lambda *a, **k: None)
     monkeypatch.setattr(desktop, "install", install_and_start_the_service)
     r = CliRunner().invoke(cli.app, ["desktop", "install", "--no-agents"])
     assert r.exit_code == 0, r.output
