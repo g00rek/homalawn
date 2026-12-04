@@ -5,8 +5,10 @@ keep the user's own files, never touch a symlinked plugin folder."""
 from __future__ import annotations
 
 import hashlib
+import os
 import shutil
 import subprocess
+import tempfile
 import time
 from importlib import resources
 from pathlib import Path
@@ -66,19 +68,29 @@ def default_sources() -> tuple[Path, Path]:
     return Path(str(root / "shell")), Path(str(root / "data" / UNIT))
 
 
-def default_exe(home: Path | None = None) -> str | None:
-    """The running `homalawn` executable when it lives under ~/.local/bin, else None (unit default)."""
-    found = shutil.which("homalawn")
+def default_exe(home: Path | None = None, which=None) -> str | None:
+    """The running `homalawn` executable: None when it lives at ~/.local/bin/homalawn (the unit's
+    own `%h/.local/bin/homalawn` default), else its full path when installed elsewhere on PATH."""
+    which = which or shutil.which
+    found = which("homalawn")
     if not found:
         return None
     base = ((home or Path.home()) / ".local" / "bin")
     p = Path(found)
-    return str(p) if p.parent == base else None
+    return None if p.parent == base else str(p)
+
+
+def _systemd_exec(exe: str) -> str:
+    """Quote an executable path for a systemd `ExecStart=` line when needed."""
+    escaped = exe.replace("%", "%%")
+    if any(c.isspace() or c in ('"', "\\") for c in escaped):
+        escaped = '"' + escaped.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    return f"ExecStart={escaped} serve"
 
 
 def installed_version() -> str:
-    """This Homa Lawn: the package version plus a digest of its code, so an upgrade (or, in an
-    editable install, a code change under one version number) is told apart."""
+    """This Homa Lawn: the package version plus a digest of its code and data, so an upgrade (or,
+    in an editable install, a change under one version number) is told apart."""
     from importlib.metadata import PackageNotFoundError, version
     try:
         v = version("homalawn")
@@ -86,8 +98,8 @@ def installed_version() -> str:
         v = "unknown"
     root = Path(str(resources.files("homalawn")))
     h = hashlib.sha256()
-    for p in sorted(root.rglob("*.py")):
-        if "__pycache__" not in p.parts:
+    for p in sorted(root.rglob("*")):
+        if p.is_file() and "__pycache__" not in p.parts and p.suffix in (".py", ".json", ".txt", ".qml", ".js", ".service"):
             h.update(p.relative_to(root).as_posix().encode() + b"\0" + p.read_bytes())
     return f"{v}+{h.hexdigest()[:12]}"
 
@@ -145,9 +157,13 @@ def _tracked(pdir: Path, track: str = TRACK) -> tuple[list[str], list[str]]:
 def _try(run, cmd) -> tuple[bool, str]:
     """Run a command quietly: (it succeeded, what it said on stderr). A missing command fails."""
     try:
+        r = run(cmd, capture_output=True, text=True, check=False, timeout=30)
+    except TypeError:
         r = run(cmd, capture_output=True, text=True, check=False)
     except FileNotFoundError:
         return False, f"{cmd[0]} is not installed"
+    except subprocess.TimeoutExpired:
+        return False, f"{cmd[0]} timed out"
     rc = getattr(r, "returncode", 0)
     return rc == 0, (getattr(r, "stderr", "") or "").strip()
 
@@ -232,7 +248,7 @@ def install(home: Path, run=subprocess.run, plugin_src: Path | None = None,
 
     unit = unit_src.read_text()
     if exe:
-        unit = "\n".join(f"ExecStart={exe} serve" if l.startswith("ExecStart=") else l
+        unit = "\n".join(_systemd_exec(exe) if l.startswith("ExecStart=") else l
                          for l in unit.split("\n"))
     changed = _write_if_changed(_unit_path(home), unit.encode())
     if changed:
@@ -371,6 +387,7 @@ def uninstall(home: Path, run=subprocess.run, say=None) -> list[str]:
     unit = _unit_path(home)
     if unit.exists():
         ok, err = _try(run, ["systemctl", "--user", "disable", "--now", "homalawnd"])
+        _try(run, ["systemctl", "--user", "reset-failed", "homalawnd"])
         _version_path(home).unlink(missing_ok=True)
         unit.unlink()
         out.append("Stopped and removed the Homa Lawn service." if ok else
@@ -395,24 +412,53 @@ def uninstall(home: Path, run=subprocess.run, say=None) -> list[str]:
     return out
 
 
+def _shared_dir(p: Path, home: Path) -> bool:
+    """True when `p` is `/`, `/tmp`, `~`, or a top-level XDG folder that must never be named in `rm -r`."""
+    try:
+        rp = p.resolve()
+        rh = home.resolve()
+    except OSError:
+        rp, rh = p, home
+    shared = {
+        Path("/"), Path("/tmp"), Path("/var/tmp"), Path(tempfile.gettempdir()).resolve(),
+        rh, rh / ".config", rh / ".local", rh / ".local" / "share", rh / ".local" / "state", rh / ".cache",
+    }
+    for var in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "TMPDIR"):
+        v = os.environ.get(var)
+        if v:
+            try:
+                shared.add(Path(v).resolve())
+            except OSError:
+                shared.add(Path(v))
+    return rp in shared
+
+
 def kept_lines(home: Path, cfg: Path | None = None, data: Path | None = None, state: Path | None = None,
-               cache: Path | None = None) -> list[str]:
+               cache: Path | None = None, cfg_file: Path | None = None) -> list[str]:
     """What `desktop uninstall` leaves, and how to remove it: said after it. The folders default to
     where they are without HOMALAWN_* or XDG_* variables; the CLI passes the real ones."""
     def tilde(p: Path) -> str:
         try:
-            return "~/" + p.relative_to(home).as_posix()
+            rel = p.relative_to(home).as_posix()
+            return "~" if rel == "." else "~/" + rel
         except ValueError:
             return str(p)
     cfg = cfg or home / ".config" / "homalawn"
     data = data or home / ".local" / "share" / "homalawn"
     state = state or home / ".local" / "state" / "homalawn"
     cache = cache or home / ".cache" / "homalawn"
+    if _shared_dir(cfg, home):
+        cfg_parts = ([cfg_file] if cfg_file is not None else []) + [cfg / "link"]
+        cfg_where = " and ".join(tilde(p) for p in cfg_parts)
+    else:
+        cfg_parts = [cfg]
+        cfg_where = tilde(cfg)
+    rm_targets = [p for p in (*cfg_parts, data, state, cache) if not _shared_dir(p, home)]
     return [
-        f"Kept: the pairings and this computer's key in {tilde(cfg)}, the History (snapshots) in {tilde(data)}, "
+        f"Kept: the pairings and this computer's key in {cfg_where}, the History (snapshots) in {tilde(data)}, "
         f"and small working files in {tilde(state)} and {tilde(cache)}.",
         "Each paired phone still trusts this computer: forget it on the phone (Homa Lawn's settings › Computers), "
         "or run `homalawn unpair NAME` for each phone before deleting the folders.",
-        f"To remove everything: rm -r {tilde(cfg)} {tilde(data)} {tilde(state)} {tilde(cache)}, and "
+        f"To remove everything: rm -r {' '.join(tilde(p) for p in rm_targets)}, and "
         "`uv tool uninstall homalawn` removes the homalawn command.",
     ]

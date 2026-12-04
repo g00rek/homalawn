@@ -357,7 +357,7 @@ def test_unsupported_missing_and_busy_are_refused(tmp_path, bin_dir):
 
     # Gemini cannot be handed the tool server: without Homa Lawn in its settings it is refused
     plain = chat.Chat(default=lambda: "gemini", path=tmp_path / "g.json", installed=lambda exe: True)
-    assert plain.agent()["installed"] is False and "Connect it in Settings" in plain.agent()["why"]
+    assert plain.agent()["installed"] is False and "Connect it below on the Agents page" in plain.agent()["why"]
     gemini_home = Path(os.environ["GEMINI_CLI_HOME"]) / ".gemini"
     gemini_home.mkdir(parents=True)
     (gemini_home / "settings.json").write_text('{"mcpServers": {"homalawn": {"command": "homalawn", "args": ["mcp"]}}}')
@@ -424,3 +424,27 @@ def test_chat_child_env_names_chat_session_and_service_pid(tmp_path, bin_dir):
     assert two["session"] == one["session"]          # the id the agent hands back does not change it
     c.new()
     assert c.conversation != first
+
+
+def test_chat_releases_phone_reservation_when_turn_finishes_and_clears_failed_gemini_uuid(tmp_path, bin_dir):
+    fake_agent(bin_dir, "gemini", [], code=1, stderr="Error: auth failed\n")
+    released = []
+    c, _ = make_chat(tmp_path, agent="gemini", on_finish=released.append)
+
+    async def go():
+        await c.send("hi", "ab12", name="Pixel")
+        await finished(c)
+    asyncio.run(go())
+    assert released == [f"chat:{c.conversation}"]
+    assert c.session is None  # failed first turn does not stick a dead session UUID
+
+
+def test_agy_and_all_37_mcp_tools_have_plain_labels_and_honest_status(tmp_path):
+    from homalawn import mcp_server, ops
+    c = chat.Chat(default=lambda: "agy", path=tmp_path / "a.json", installed=lambda exe: True, has_entry=lambda a: False)
+    who = c.agent()
+    assert who["name"] == "Antigravity" and who["supported"] is False
+    assert "Connect it under Coding agents" in who["why"]
+    for tool in mcp_server.build_server(ops.Session())._tool_manager.list_tools():
+        assert chat.tool_label(f"mcp__homalawn__{tool.name}") != "Used a tool"
+        assert "_" not in chat.tool_label(f"mcp__homalawn__{tool.name}")

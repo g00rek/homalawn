@@ -87,7 +87,8 @@ def caller(mcp: bool = False, environ: Mapping[str, str] = os.environ,
     session = environ.get("HOMALAWN_SESSION")
     if session:
         try:
-            pid = int(environ["HOMALAWN_SESSION_PID"])
+            cand = int(environ["HOMALAWN_SESSION_PID"])
+            pid = cand if cand > 1 else None
         except (KeyError, ValueError):
             pid = None
     else:

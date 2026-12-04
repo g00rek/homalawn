@@ -60,19 +60,66 @@ def _images(d: Path) -> list[Path]:
     return [p for p in d.iterdir() if p.is_file() and p.suffix.lower() in IMAGE_EXTS]
 
 
+def _stock_dir(d: Path, home: Path) -> Path | None:
+    """When `d` is a user theme overlay under ~/.config/omarchy/themes/<slug>, return the matching
+    stock theme folder under $OMARCHY_PATH/themes/<slug> if one exists."""
+    user_root = home / ".config" / "omarchy" / "themes"
+    try:
+        d.resolve().relative_to(user_root.resolve())
+    except (OSError, ValueError):
+        return None
+    omarchy_path = os.environ.get("OMARCHY_PATH")
+    if not omarchy_path:
+        return None
+    stock = Path(omarchy_path) / "themes" / d.name
+    return stock if stock.is_dir() and stock.resolve() != d.resolve() else None
+
+
 def _build(name: str, d: Path, home: Path) -> Theme | None:
-    colors_file = d / "colors.toml"
     if not d.is_dir():
         return None
+    stock = _stock_dir(d, home)
+    colors_file = d / "colors.toml"
+    if not colors_file.is_file() and stock is not None and (stock / "colors.toml").is_file():
+        colors_file = stock / "colors.toml"
     colors: dict = {}      # older themes have no colors.toml: their wallpapers still sync, colours do not
     if colors_file.is_file():
         try:
             colors = tomllib.loads(colors_file.read_text())
         except (OSError, tomllib.TOMLDecodeError):
             return None
-    bgs = _images(d / "backgrounds") + _images(home / ".config" / "omarchy" / "backgrounds" / d.name)
+    own_bgs = _images(d / "backgrounds")
+    own_names = {p.name for p in own_bgs}
+    stock_bgs = [p for p in _images(stock / "backgrounds") if p.name not in own_names] if stock is not None else []
+    user_bgs = _images(home / ".config" / "omarchy" / "backgrounds" / d.name)
+    bgs = stock_bgs + own_bgs + user_bgs
     preview = d / "preview.png"
+    if not preview.is_file() and stock is not None and (stock / "preview.png").is_file():
+        preview = stock / "preview.png"
     return Theme(name, d, colors, sorted(bgs, key=lambda p: (p.name, str(p))), preview if preview.is_file() else None)
+
+
+def _run_quiet(run, cmd: list[str]):
+    try:
+        return run(cmd, capture_output=True, text=True, timeout=15)
+    except TypeError:
+        return run(cmd, capture_output=True, text=True)
+
+
+def _user_theme_match(name: str, home: Path) -> tuple[Path | None, bool]:
+    """(matching user theme dir, True if it was a broken user symlink to skip)."""
+    user_root = home / ".config" / "omarchy" / "themes"
+    if not user_root.is_dir():
+        return None, False
+    want_slug = slug(name)
+    norm = lambda s: s.strip().lower().replace("_", "-").replace(" ", "-")
+    for entry in user_root.iterdir():
+        if entry.name == name or entry.name.lower() == want_slug or norm(entry.name) == norm(name):
+            if entry.is_symlink() and not entry.exists():
+                return None, True
+            if entry.is_dir():
+                return entry, False
+    return None, False
 
 
 class ThemeDirMissing(Exception):
@@ -84,8 +131,8 @@ class ThemeDirMissing(Exception):
 def list_themes(run=subprocess.run, home: Path = Path.home()) -> list[Theme]:
     """Omarchy's themes; none on a computer without the `omarchy` command."""
     try:
-        r = run(["omarchy", "theme", "list"], capture_output=True, text=True)
-    except FileNotFoundError:
+        r = _run_quiet(run, ["omarchy", "theme", "list"])
+    except (FileNotFoundError, subprocess.TimeoutExpired):
         return []
     if r.returncode != 0:
         return []
@@ -93,15 +140,24 @@ def list_themes(run=subprocess.run, home: Path = Path.home()) -> list[Theme]:
     for name in (n.strip() for n in r.stdout.splitlines()):
         if not name:
             continue
-        d = run(["omarchy", "theme", "dir", slug(name)], capture_output=True, text=True)
+        try:
+            d = _run_quiet(run, ["omarchy", "theme", "dir", slug(name)])
+        except subprocess.TimeoutExpired:
+            continue
         if d.returncode != 0 or not d.stdout.strip():
             continue
         path = Path(d.stdout.strip())
         if not path.is_dir():
-            raise ThemeDirMissing(
-                f"`omarchy theme list` lists {name!r} but `omarchy theme dir {slug(name)}` gives {path}, "
-                f"which is not a folder (OMARCHY_PATH={os.environ.get('OMARCHY_PATH', '<unset>')}); "
-                "is this process running outside the desktop session's environment?")
+            user_dir, broken_link = _user_theme_match(name, home)
+            if broken_link:
+                continue
+            if user_dir is not None:
+                path = user_dir
+            else:
+                raise ThemeDirMissing(
+                    f"`omarchy theme list` lists {name!r} but `omarchy theme dir {slug(name)}` gives {path}, "
+                    f"which is not a folder (OMARCHY_PATH={os.environ.get('OMARCHY_PATH', '<unset>')}); "
+                    "is this process running outside the desktop session's environment?")
         theme = _build(name, path, home)
         if theme:
             out.append(theme)
@@ -127,6 +183,8 @@ def current(home: Path = Path.home()) -> tuple[str | None, Path | None]:
     try:
         path = bg.resolve(strict=True)
     except OSError:
+        path = None
+    if path is not None and path.suffix.lower() not in IMAGE_EXTS:
         path = None
     return name, path
 

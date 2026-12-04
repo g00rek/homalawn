@@ -22,6 +22,7 @@ Runner = Callable[[list[str], bytes | None], tuple[int, bytes, bytes]]
 
 IO_DIR = "files/omalawn"  # Lawnchair's private exchange dir (0700); files inside are 0600; kept: wire compatibility
 _PRIVATE_NAME = re.compile(r"[a-z0-9._-]{1,64}")
+_PACKAGE_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+")
 # The provider's positional `arg` carries this param of each command (OmalawnControlProvider.params).
 ARG_PARAM = {"prefs_set_many": "writes", "wallpaper_set": "path", "widget_status": "id", "layout_import": "path",
              "nova_convert": "path"}
@@ -96,10 +97,14 @@ class Device:
         if self._package is None:
             from . import config
             self._package = config.load().package or self.detect_package() or appid.RELEASE
+        if not _PACKAGE_RE.fullmatch(self._package):
+            raise AdbError(f"invalid Android package name: {self._package!r}")
         return self._package
 
     @package.setter
     def package(self, pkg: str) -> None:
+        if pkg is not None and not _PACKAGE_RE.fullmatch(pkg):
+            raise AdbError(f"invalid Android package name: {pkg!r}")
         self._package = pkg
 
     def installed_packages(self) -> set[str]:
@@ -294,11 +299,16 @@ class AdbTransport:
 
     def export_layout(self) -> tuple[str, bytes]:
         """(db name, bytes): the consistent single-file copy Lawnchair makes on its model thread."""
+        from .snapshots import valid_file_name
         r = self.call("launcher.layout_export")
-        data = self._take(r["path"])
+        path = r.get("path") if isinstance(r, dict) else None
+        db = r.get("db") if isinstance(r, dict) else None
+        if not isinstance(path, str) or not path or not valid_file_name(db):
+            raise AdbError("the launcher's layout export returned a bad database name")
+        data = self._take(path)
         if not data.startswith(b"SQLite format 3\x00"):
             raise AdbError("the launcher's layout export came back damaged")
-        return r["db"], data
+        return db, data
 
     def import_layout(self, data: bytes, db: str | None = None) -> dict:
         """Stage the DB under files/omalawn/ (slow part; Lawnchair untouched), then have Lawnchair

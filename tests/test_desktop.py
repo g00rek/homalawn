@@ -1,4 +1,5 @@
 import types
+from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 from homalawn import agents, cli, desktop
@@ -224,6 +225,27 @@ def test_kept_lines_name_the_default_folders(tmp_path):
     assert lines[0] == ("Kept: the pairings and this computer's key in ~/.config/homalawn, the History (snapshots) in "
                         "~/.local/share/homalawn, and small working files in ~/.local/state/homalawn and "
                         "~/.cache/homalawn.")
+
+
+def test_uninstall_never_tells_user_to_rm_home_or_tmp_when_homalawn_config_is_a_top_level_file(monkeypatch, agent_state, tmp_path):
+    monkeypatch.setattr(desktop, "uninstall", _says("gone"))
+    monkeypatch.setattr(agents, "unregister_all", lambda migrate=True: [])
+    home = Path.home()
+    for custom in (home / "homalawn.toml", Path("/tmp/homalawn-test.toml")):
+        monkeypatch.setenv("HOMALAWN_CONFIG", str(custom))
+        r = CliRunner().invoke(cli.app, ["desktop", "uninstall"])
+        assert r.exit_code == 0, r.output
+        rm_line = [l for l in r.output.splitlines() if "rm -r " in l][0]
+        assert "rm -r ~/. " not in rm_line and "rm -r ~ " not in rm_line
+        assert "rm -r /tmp " not in rm_line and "rm -r / " not in rm_line
+        assert "homalawn" in rm_line and "link" in rm_line
+
+
+def test_default_exe_returns_none_for_local_bin_and_full_path_elsewhere(tmp_path):
+    home = tmp_path / "home"
+    assert desktop.default_exe(home, which=lambda _: str(home / ".local" / "bin" / "homalawn")) is None
+    assert desktop.default_exe(home, which=lambda _: "/usr/bin/homalawn") == "/usr/bin/homalawn"
+    assert desktop.default_exe(home, which=lambda _: None) is None
 
 
 @pytest.mark.parametrize("gone,word", [("systemctl", "systemctl"), ("omarchy", "`omarchy`"),

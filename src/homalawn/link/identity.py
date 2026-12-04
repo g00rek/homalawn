@@ -82,13 +82,9 @@ def ensure() -> Identity:
         try:
             os.chmod(tmp, 0o700)
             tkey, tcert = tmp / "key.pem", tmp / "cert.pem"
-            old = os.umask(0o077)
-            try:
-                _openssl("req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
-                         "-nodes", "-keyout", str(tkey), "-out", str(tcert), "-days", "10950",
-                         "-subj", f"/CN=Homa Lawn {name}")
-            finally:
-                os.umask(old)
+            _openssl("req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+                     "-nodes", "-keyout", str(tkey), "-out", str(tcert), "-days", "10950",
+                     "-subj", f"/CN=Homa Lawn {name}")
             os.chmod(tkey, 0o600)
             os.replace(tkey, key)
             os.replace(tcert, cert)

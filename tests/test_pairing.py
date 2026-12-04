@@ -287,7 +287,7 @@ def test_cli_pair_peers_unpair(cfg):
     phone = FakePhone(cfg)
     r = CliRunner().invoke(cli.app, ["phones"])
     assert r.exit_code == 0 and "No phone is paired yet" in r.output
-    r = CliRunner().invoke(cli.app, ["pair", f"127.0.0.1:{phone.port}"])
+    r = CliRunner().invoke(cli.app, ["pair", f"127.0.0.1:{phone.port}"], input="\n")
     assert r.exit_code == 0, r.output
     assert "Words: " in r.output and "Confirm on the phone" in r.output and "Paired with Fake Pixel" in r.output
     r = CliRunner().invoke(cli.app, ["phones"])
@@ -402,15 +402,21 @@ def test_phone_trusting_us_without_a_record_and_pairing_closed_repins_after_open
     assert phone.methods()[-2:] == ["link.pair_reveal", "link.pair_wait"]
 
 
-def test_cli_pair_without_a_terminal_pins_on_the_phone_accept_alone(cfg):
-    # owner decision 2026-10-12: Accept on the phone is the only confirmation; nothing asks on this computer
+def test_cli_pair_asks_on_this_computer_and_no_or_eof_saves_nothing(cfg):
     from typer.testing import CliRunner
     from homalawn import cli
     phone = FakePhone(cfg)
+    # EOF without human confirmation refuses to pin a responder that answered accepted: true
     r = CliRunner().invoke(cli.app, ["pair", f"127.0.0.1:{phone.port}"], input="")
-    assert r.exit_code == 0, r.output
-    words = next(l for l in r.output.splitlines() if l.startswith("Words: ")).split()[1:]
-    assert len(words) == 4 and "[y/N]" not in r.output and "Paired with" in r.output
+    assert r.exit_code == 1, r.output
+    assert identity.load_peers() == [] and phone.methods()[-1] == "link.unpair"
+    # Typing "n" also unpairs on the phone and pins nothing here
+    r2 = CliRunner().invoke(cli.app, ["pair", f"127.0.0.1:{phone.port}"], input="n\n")
+    assert r2.exit_code == 1 and "did not match" in r2.output
+    assert identity.load_peers() == [] and phone.methods()[-1] == "link.unpair"
+    # Pressing Enter confirms the four words and pins the phone
+    r3 = CliRunner().invoke(cli.app, ["pair", f"127.0.0.1:{phone.port}"], input="\n")
+    assert r3.exit_code == 0 and "Paired with Fake Pixel" in r3.output
     assert [p.fp for p in identity.load_peers()] == [phone.fp]
 
 
@@ -427,7 +433,7 @@ def test_cli_pair_without_host_uses_the_one_phone_mdns_finds(cfg, monkeypatch):
     monkeypatch.setattr(discovery, "missing", lambda: False)
     monkeypatch.setattr(discovery, "browse", lambda timeout=3.0: _hits(
         ("fe80::1", phone.port, "Android.local"), ("127.0.0.1", phone.port, "Android.local")))
-    r = CliRunner().invoke(cli.app, ["pair"])
+    r = CliRunner().invoke(cli.app, ["pair"], input="\n")
     assert r.exit_code == 0, r.output
     assert f"Found the phone at 127.0.0.1:{phone.port}" in r.output and "Paired with Fake Pixel" in r.output
 

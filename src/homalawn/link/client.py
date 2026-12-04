@@ -388,10 +388,14 @@ class LinkTransport:
 
     # -- files ----------------------------------------------------------------
     def export_layout(self) -> tuple[str, bytes]:
+        from ..snapshots import valid_file_name
         meta, data = self._request("launcher.layout_export")
         if data is None or not data.startswith(SQLITE_MAGIC):
             raise LinkDown("the launcher's layout export came back damaged")
-        return (meta or {})["db"], data
+        db = meta.get("db") if isinstance(meta, dict) else None
+        if not valid_file_name(db):
+            raise LinkDown("the launcher's layout export returned a bad database name")
+        return db, data
 
     def import_layout(self, data: bytes, db: str | None = None) -> dict:
         return self._request("launcher.layout_import", {"db": db} if db else {}, blob=data)[0]

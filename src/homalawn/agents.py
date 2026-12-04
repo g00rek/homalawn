@@ -26,6 +26,7 @@ import os
 import shlex
 import shutil
 import subprocess
+import tempfile
 import time
 import re
 from dataclasses import dataclass
@@ -62,8 +63,8 @@ def omarchy_default() -> str | None:
     return line[0].strip() if line and line[0].strip() else None
 
 
-def state_path() -> Path:
-    return env.state_dir() / "agents.json"
+def state_path(*, migrate: bool = True) -> Path:
+    return env.state_dir(migrate=migrate) / "agents.json"
 
 
 def _env_dir(var: str, *default: str) -> Path:
@@ -83,6 +84,10 @@ def codex_config() -> Path:
 def gemini_config() -> Path:
     # GEMINI_CLI_HOME stands in for the home folder (Gemini CLI 0.64 bundle: homedir()).
     return _env_dir("GEMINI_CLI_HOME") / ".gemini" / "settings.json"
+
+
+def agy_config() -> Path:
+    return _env_dir("AGY_CONFIG_DIR", ".gemini", "config") / "mcp_config.json"
 
 
 def hermes_config() -> Path:
@@ -250,14 +255,26 @@ def _load_plain_json(path: Path) -> dict:
     return data
 
 
+def _target(path: Path) -> Path:
+    """Resolve symlinks so dotfile links (~/.cursor/mcp.json -> repo/...) keep their link."""
+    return path.resolve() if path.is_symlink() else path
+
+
 def _write_json(path: Path, data: dict) -> None:
-    """Write atomically, keeping the file's permissions (a new file is private: 0600)."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    mode = path.stat().st_mode & 0o777 if path.exists() else 0o600
-    tmp = path.with_name(f".{path.name}.homalawn-tmp")
-    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
-    os.chmod(tmp, mode)
-    os.replace(tmp, path)
+    """Write atomically, keeping the file's permissions and symlinks (a new file is private: 0600)."""
+    target = _target(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    mode = target.stat().st_mode & 0o777 if target.exists() else 0o600
+    fd, tmp_s = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".homalawn-tmp", dir=str(target.parent))
+    tmp = Path(tmp_s)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+        os.chmod(tmp, mode)
+        os.replace(tmp, target)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def _json_set(path: Path, keys: tuple[str, ...], entry: dict) -> None:
@@ -311,13 +328,30 @@ def _crush_entry(path: Path) -> dict | None:
     return out
 
 
+def _atomic_write_text(path: Path, content: str) -> None:
+    target = _target(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    mode = target.stat().st_mode & 0o777 if target.exists() else 0o600
+    fd, tmp_s = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".homalawn-tmp", dir=str(target.parent))
+    tmp = Path(tmp_s)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(content)
+        os.chmod(tmp, mode)
+        os.replace(tmp, target)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 def _crush_write() -> None:
     path = crush_config()
-    text = path.read_text() if path.exists() else ""
+    lines = path.read_text().splitlines(keepends=True) if path.exists() else []
+    keep = [l for l in lines if l.strip() not in (CRUSH_LINE, CRUSH_MARK)]
+    text = "".join(keep)
     if text and not text.endswith("\n"):
         text += "\n"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text + CRUSH_MARK + "\n" + CRUSH_LINE + "\n")
+    _atomic_write_text(path, text + CRUSH_MARK + "\n" + CRUSH_LINE + "\n")
 
 
 def _crush_erase() -> None:
@@ -327,7 +361,7 @@ def _crush_erase() -> None:
     lines = path.read_text().splitlines(keepends=True)
     keep = [l for l in lines if l.strip() not in (CRUSH_LINE, CRUSH_MARK)]
     if keep != lines:
-        path.write_text("".join(keep))
+        _atomic_write_text(path, "".join(keep))
 
 
 # -- the registry -------------------------------------------------------------------------------
@@ -346,6 +380,8 @@ class Agent:
     # or, for an agent without such a command, editing its file: write our entry / take it out
     write: Callable[[], None] | None = None
     erase: Callable[[], None] | None = None
+    mise_tool: str | None = None              # mise package name when it differs from `exe`
+    installer_check: str | None = None        # Omarchy installer with `--check` (hermes, openclaw)
 
 
 REGISTRY: dict[str, Agent] = {a.id: a for a in [
@@ -360,6 +396,13 @@ REGISTRY: dict[str, Agent] = {a.id: a for a in [
                  "(writes [mcp_servers.homalawn] command/args to config.toml; add replaces)",
           add=(["codex", "mcp", "add", SERVER, "--", *COMMAND], None),
           remove=(["codex", "mcp", "remove", SERVER], None)),
+    Agent("agy", "Antigravity", "agy", agy_config, _json_entry("mcpServers"),
+          source="antigravity-cli builtin/skills/agy-customizations/docs/mcp_servers.md "
+                 "(global ~/.gemini/config/mcp_config.json, mcpServers.<name> {command, args})",
+          write=lambda: _json_set(agy_config(), ("mcpServers",),
+                                  {"command": COMMAND[0], "args": COMMAND[1:]}),
+          erase=lambda: _json_del(agy_config(), ("mcpServers",)),
+          mise_tool="antigravity-cli"),
     Agent("gemini", "Gemini", "gemini", gemini_config, _json_entry("mcpServers", jsonc=True),
           source="gemini 0.64.0 `gemini mcp add --help`, run against a temporary GEMINI_CLI_HOME "
                  "(writes mcpServers.homalawn {command, args} to ~/.gemini/settings.json; add replaces)",
@@ -369,7 +412,8 @@ REGISTRY: dict[str, Agent] = {a.id: a for a in [
           source="hermes 0.19.0 `hermes mcp add --help`, run against a temporary HERMES_HOME "
                  "(asks to overwrite and to enable all tools; remove asks to confirm)",
           add=(["hermes", "mcp", "add", SERVER, "--command", COMMAND[0], "--args", *COMMAND[1:]], "y\ny\n"),
-          remove=(["hermes", "mcp", "remove", SERVER], "y\n")),
+          remove=(["hermes", "mcp", "remove", SERVER], "y\n"),
+          installer_check="omarchy-install-hermes-cli"),
     Agent("copilot", "GitHub Copilot", "copilot", copilot_config, _json_entry("mcpServers"),
           source="docs.github.com copilot-cli cli-command-reference (`copilot mcp add <name> -- <command>`, "
                  "`copilot mcp remove`; $COPILOT_HOME/mcp-config.json mcpServers), @github/copilot 1.0.98, 2026-10-15",
@@ -393,7 +437,8 @@ REGISTRY: dict[str, Agent] = {a.id: a for a in [
                  "file ~/.omp/agent/mcp.json, plain JSON, mcpServers.<name> {type: stdio, command, args})",
           write=lambda: _json_set(omp_config(), ("mcpServers",),
                                   {"type": "stdio", "command": COMMAND[0], "args": COMMAND[1:]}),
-          erase=lambda: _json_del(omp_config(), ("mcpServers",))),
+          erase=lambda: _json_del(omp_config(), ("mcpServers",)),
+          mise_tool="oh-my-pi"),
     Agent("cursor-agent", "Cursor CLI", "cursor-agent", cursor_config, _json_entry("mcpServers"),
           source="cursor.com/docs/cli/mcp and /docs/context/mcp (no add command; ~/.cursor/mcp.json "
                  "mcpServers.<name> {type: stdio, command, args}), fetched 2026-10-15",
@@ -409,7 +454,8 @@ REGISTRY: dict[str, Agent] = {a.id: a for a in [
           source="openclaw/openclaw 540d61c4 docs/cli/mcp/registry.md (`openclaw mcp set <name> <json>`, "
                  "`openclaw mcp unset`; needs the Gateway stopped), src/config/paths.ts; openclaw 2026.10.3",
           add=(["openclaw", "mcp", "set", SERVER, json.dumps({"command": COMMAND[0], "args": COMMAND[1:]})], None),
-          remove=(["openclaw", "mcp", "unset", SERVER], None)),
+          remove=(["openclaw", "mcp", "unset", SERVER], None),
+          installer_check="omarchy-install-openclaw-cli"),
 ]}
 
 # Agents of Omarchy's menu Homa Lawn does not register with, and why.
@@ -451,21 +497,75 @@ def _stub_package(path: Path) -> str | None:
     return None
 
 
+def _is_mise_shim(path: Path) -> bool:
+    """True when `path` is Omarchy's native mise lazy shim or account command-wrapper (neither proves
+    the tool behind it has been downloaded yet)."""
+    parts = path.parts
+    if "mise" in parts and ("shims" in parts or "command-wrappers" in parts):
+        return True
+    try:
+        if path.is_symlink() and path.resolve().name == "mise":
+            return True
+    except OSError:
+        return False
+    return False
+
+
+def _path_candidates(exe_name: str) -> list[Path]:
+    seen: set[Path] = set()
+    out: list[Path] = []
+    for entry in os.environ.get("PATH", "").split(os.pathsep):
+        if not entry:
+            continue
+        p = Path(entry) / exe_name
+        if p in seen:
+            continue
+        seen.add(p)
+        try:
+            if (p.is_file() or p.is_symlink()) and os.access(p, os.X_OK):
+                out.append(p)
+        except OSError:
+            continue
+    return out
+
+
 def installed(agent: Agent, run: Callable = subprocess.run) -> bool:
     """Whether the agent can run here without installing itself first."""
-    found = shutil.which(agent.exe)
-    if not found:
+    installer_check = getattr(agent, "installer_check", None)
+    if installer_check:
+        checker = shutil.which(installer_check)
+        if checker:
+            try:
+                r = run([checker, "--check"], capture_output=True, text=True, timeout=30)
+            except (OSError, subprocess.TimeoutExpired):
+                return False
+            return r.returncode == 0
+    candidates = _path_candidates(agent.exe)
+    if not candidates:
         return False
-    pkg = _stub_package(Path(found))
-    if pkg is None:
+    pkgs: list[str] = []
+    for p in candidates:
+        pkg = _stub_package(p)
+        if pkg is not None:
+            if pkg not in pkgs:
+                pkgs.append(pkg)
+            continue
+        if _is_mise_shim(p):
+            tool = getattr(agent, "mise_tool", None) or agent.exe
+            if tool not in pkgs:
+                pkgs.append(tool)
+            continue
         return True
     if not shutil.which("mise"):
         return False
-    try:
-        r = run(["mise", "where", pkg], capture_output=True, text=True, timeout=30)
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    return r.returncode == 0
+    for pkg in pkgs:
+        try:
+            r = run(["mise", "where", pkg], capture_output=True, text=True, timeout=30)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if r.returncode == 0:
+            return True
+    return False
 
 
 # -- what Homa Lawn added ------------------------------------------------------------------------
@@ -565,14 +665,46 @@ def status(run: Callable = subprocess.run) -> list[dict]:
 
 
 # -- registering --------------------------------------------------------------------------------
+def _claude_secondary_configs() -> list[Path]:
+    """Secondary Claude account `.claude.json` files managed by `omarchy agent account`."""
+    if os.environ.get("CLAUDE_CONFIG_DIR"):
+        return []
+    state = Path(os.environ.get("XDG_STATE_HOME") or home() / ".local" / "state")
+    reg = state / "omarchy" / "agents" / "accounts" / "claude.json"
+    try:
+        data = json.loads(reg.read_text())
+    except (OSError, ValueError):
+        return []
+    accounts = data.get("accounts") if isinstance(data, dict) else None
+    if not isinstance(accounts, list):
+        return []
+    out: list[Path] = []
+    for acct in accounts:
+        if not isinstance(acct, dict) or acct.get("primary"):
+            continue
+        h = acct.get("home")
+        if isinstance(h, str) and h:
+            p = Path(h)
+            if p.is_dir():
+                out.append(p / ".claude.json")
+    return out
+
+
 def _run(run, cmd: list[str], stdin: str | None = None) -> subprocess.CompletedProcess:
     found = shutil.which(cmd[0])
     if not found:
         raise AgentError(f"{cmd[0]} is not installed (not on PATH)")
+    run_env = {**os.environ, "HOME": str(home())}
+    # Pin Omarchy's multi-account wrapper (`omarchy-agent-account-home`) to the same home our
+    # config() function inspects: empty string selects the primary home (~/.claude.json, etc.).
+    for var, pin in (("CLAUDE_CONFIG_DIR", "OMARCHY_AGENT_CLAUDE_HOME"),
+                     ("CODEX_HOME", "OMARCHY_AGENT_CODEX_HOME"),
+                     ("GROK_HOME", "OMARCHY_AGENT_GROK_HOME")):
+        run_env[pin] = os.environ.get(var, "")
     try:
         # from the home folder: some agents (Gemini) note the folder they were started in
         return run([found, *cmd[1:]], input=stdin, capture_output=True, text=True, timeout=TIMEOUT_S,
-                   env={**os.environ, "HOME": str(home())}, cwd=str(home()))
+                   env=run_env, cwd=str(home()))
     except FileNotFoundError:
         raise AgentError(f"{cmd[0]} is not installed (not on PATH)")
     except subprocess.TimeoutExpired:
@@ -603,6 +735,10 @@ def _register(agent: Agent, run: Callable) -> None:
         raise AgentError(error or f"{agent.name} answered, but Homa Lawn is not in {agent.config()}: {said}")
     if not _enabled_of(entry):
         raise AgentError(f"{agent.name} saved Homa Lawn switched off (it could not start `homalawn mcp`): {said}")
+    if agent.id == "claude":
+        for extra in _claude_secondary_configs():
+            with contextlib.suppress(AgentError, OSError):
+                _json_set(extra, ("mcpServers",), dict(entry))
 
 
 def _unregister(agent: Agent, run: Callable) -> None:
@@ -614,6 +750,12 @@ def _unregister(agent: Agent, run: Callable) -> None:
         agent.erase()
     if _entry(agent)[0] is not None:
         raise AgentError(f"Homa Lawn is still in {agent.config()}")
+    if agent.id == "claude":
+        for extra in _claude_secondary_configs():
+            with contextlib.suppress(AgentError, OSError):
+                existing = _json_entry("mcpServers")(extra) if extra.is_file() else None
+                if existing is not None and _command_of(existing) == " ".join(COMMAND):
+                    _json_del(extra, ("mcpServers",))
 
 
 def connect(agent: str, run: Callable = subprocess.run) -> str:
@@ -687,6 +829,8 @@ def unregister_all(run: Callable = subprocess.run) -> list[str]:
     """Remove the entries Homa Lawn added (`desktop uninstall`), only while they still run
     `homalawn mcp`; the user's own entries are left. One line per agent touched."""
     out: list[str] = []
+    if not state_path(migrate=False).is_file() and not (Path.home() / ".local/state/homar/agents.json").is_file():
+        return out
     with _locked():
         state = _load_state()
         for aid, rec in list(state.items()):
@@ -704,7 +848,7 @@ def unregister_all(run: Callable = subprocess.run) -> list[str]:
             if _command_of(entry) != " ".join(COMMAND):
                 out.append(f"{a.name}: its Homa Lawn entry was changed since, so it was left as it is.")
                 continue
-            if a.remove is not None and not shutil.which(a.exe):
+            if a.remove is not None and not installed(a, run):
                 out.append(f"{a.name} is not installed any more; its settings were left as they are.")
                 continue
             try:

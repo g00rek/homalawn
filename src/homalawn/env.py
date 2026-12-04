@@ -59,19 +59,28 @@ def migrate_chain(parent: Path) -> Path:
     return new
 
 
-def config_dir() -> Path:
-    return migrate_chain(Path.home() / ".config")
+def _xdg_base(var: str, *fallback: str) -> Path:
+    v = os.environ.get(var)
+    if v:
+        return Path(v)
+    return Path(os.environ.get("HOME") or Path.home()).joinpath(*fallback)
 
 
-def data_dir() -> Path:
-    return migrate_chain(Path.home() / ".local" / "share")
+def config_dir(*, migrate: bool = True) -> Path:
+    base = _xdg_base("XDG_CONFIG_HOME", ".config")
+    return migrate_chain(base) if migrate else base / NAME
 
 
-def state_dir() -> Path:
+def data_dir(*, migrate: bool = True) -> Path:
+    base = _xdg_base("XDG_DATA_HOME", ".local", "share")
+    return migrate_chain(base) if migrate else base / NAME
+
+
+def state_dir(*, migrate: bool = True) -> Path:
     """HOMALAWN_STATE_DIR (or an older name), else $XDG_STATE_HOME/homalawn (~/.local/state/homalawn),
     moved there from the homar folder the first time."""
     p = get("STATE_DIR")
     if p:
         return Path(p)
-    base = os.environ.get("XDG_STATE_HOME") or str(Path(os.environ.get("HOME") or Path.home()) / ".local" / "state")
-    return migrate_chain(Path(base))
+    base = _xdg_base("XDG_STATE_HOME", ".local", "state")
+    return migrate_chain(base) if migrate else base / NAME

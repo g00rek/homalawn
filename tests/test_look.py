@@ -225,3 +225,39 @@ def test_no_omarchy_command_means_no_themes():
     def run(argv, **kw):
         raise FileNotFoundError(argv[0])
     assert look.list_themes(run=run) == []
+
+
+def test_theme_overlay_keeps_stock_backgrounds_and_preview_and_skips_broken_user_links(tmp_path, monkeypatch):
+    stock_root = tmp_path / "omarchy"
+    (stock_root / "themes" / "alpha" / "backgrounds").mkdir(parents=True)
+    (stock_root / "themes" / "alpha" / "backgrounds" / "1.png").write_bytes(_png((1, 2, 3)))
+    (stock_root / "themes" / "alpha" / "preview.png").write_bytes(_png((4, 5, 6)))
+    monkeypatch.setenv("OMARCHY_PATH", str(stock_root))
+
+    home = tmp_path / "home"
+    overlay = home / ".config" / "omarchy" / "themes" / "alpha"
+    overlay.mkdir(parents=True)
+    (overlay / "colors.toml").write_text('accent = "#ff0055"\n')
+    custom = home / ".config" / "omarchy" / "themes" / "My_Theme"
+    custom.mkdir(parents=True)
+    (custom / "colors.toml").write_text('accent = "#00ff88"\n')
+    (home / ".config" / "omarchy" / "themes" / "dangling").symlink_to(tmp_path / "gone")
+
+    run = _Run(listed="Alpha\nMy_Theme\ndangling\n",
+               dirs={"alpha": overlay, "my_theme": Path("/nonexistent/my_theme"), "dangling": Path("/nonexistent/dangling")})
+    themes = look.list_themes(run=run, home=home)
+    assert [t.name for t in themes] == ["Alpha", "My_Theme"]
+    assert themes[0].colors["accent"] == "#ff0055"
+    assert [p.name for p in themes[0].backgrounds] == ["1.png"]
+    assert themes[0].preview == stock_root / "themes" / "alpha" / "preview.png"
+
+
+def test_current_ignores_video_backgrounds(tmp_path, monkeypatch):
+    monkeypatch.delenv("HOMALAWN_OMARCHY_STATE", raising=False)
+    cur = tmp_path / ".local/state/omarchy/current"
+    cur.mkdir(parents=True)
+    (cur / "theme.name").write_text("alpha\n")
+    vid = tmp_path / "loop.mp4"
+    vid.write_bytes(b"\x00\x00\x00\x18ftypmp42")
+    (cur / "background").symlink_to(vid)
+    assert look.current(tmp_path) == ("alpha", None)

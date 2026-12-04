@@ -33,6 +33,8 @@ def _own_config(request, tmp_path, monkeypatch):
         monkeypatch.setenv("HOMALAWN_CONFIG", str(tmp_path / "own-config" / "config.toml"))
         monkeypatch.setenv("HOMALAWN_DATA", str(tmp_path / "own-data"))
         monkeypatch.setenv("HOMALAWN_STATE_DIR", str(tmp_path / "own-state"))
+        for var in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"):
+            monkeypatch.delenv(var, raising=False)
         monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "own-cache"))   # the icon cache
         # the agents' own config files (Agents page): never this computer's Claude Code or Hermes
         monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "own-claude"))

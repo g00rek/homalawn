@@ -468,6 +468,11 @@ function changes(d, saved) {
   var a = signatures(d), b = signatures(saved)
   for (var k in a) if (!(k in b) || a[k] !== b[k]) n++
   for (var k2 in b) if (!(k2 in a)) n++
+  var savedCount = Array.isArray(saved.screens) ? saved.screens.length : 0
+  var draftScreens = Array.isArray(d.screens) ? d.screens : []
+  for (var si = savedCount; si < draftScreens.length; si++) {
+    if (!draftScreens[si].items || draftScreens[si].items.length === 0) n++
+  }
   return n
 }
 

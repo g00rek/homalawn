@@ -170,6 +170,31 @@ class Current:
         return self.value
 
 
+import shutil
+import tempfile
+
+_SHORT_SOCK_DIRS: dict[Path, Path] = {}
+
+
+@pytest.fixture(autouse=True)
+def _cleanup_short_socks():
+    yield
+    for d in list(_SHORT_SOCK_DIRS.values()):
+        shutil.rmtree(d, ignore_errors=True)
+    _SHORT_SOCK_DIRS.clear()
+
+
+def _sock_for(tmp_path: Path) -> Path:
+    cand = tmp_path / "run" / "homalawn" / "homalawnd.sock"
+    if len(str(cand)) <= 95:
+        return cand
+    d = _SHORT_SOCK_DIRS.get(tmp_path)
+    if d is None:
+        d = Path(tempfile.mkdtemp(prefix="hd", dir="/tmp"))
+        _SHORT_SOCK_DIRS[tmp_path] = d
+    return d / "run" / "h.sock"
+
+
 def make(tmp_path, phones=("A", "B"), looks=None, applied="current", **kw):
     """`phones` may be a list the test changes later (peers are re-read). `applied`: what
     applied.json holds at start; "current" = every follow phone already shows the current look
@@ -187,7 +212,7 @@ def make(tmp_path, phones=("A", "B"), looks=None, applied="current", **kw):
         applied_path.parent.mkdir(parents=True)
         applied_path.write_text(json.dumps(applied))
     svc = daemon.Service(
-        socket_path=tmp_path / "run" / "homalawn" / "homalawnd.sock",
+        socket_path=_sock_for(tmp_path),
         peers=kw.pop("peers", None) or (lambda: {fp_of(n): {"name": n, "device": f"link:{n.lower()}"} for n in phones}),
         applied_path=applied_path,
         session_factory=FakeSession,
@@ -1059,7 +1084,8 @@ def test_existing_socket_folder_of_another_user_is_refused(tmp_path, monkeypatch
 
 def test_existing_private_socket_folder_is_used(tmp_path):
     svc, _, _ = make(tmp_path)
-    folder = tmp_path / "mine"
+    base = tmp_path if len(str(tmp_path)) <= 60 else _sock_for(tmp_path).parent.parent
+    folder = base / "mine"
     folder.mkdir(mode=0o700)
     folder.chmod(0o700)
     svc.socket_path = folder / "x.sock"
@@ -2147,6 +2173,8 @@ def _fake_pair(monkeypatch, fail=None, hold=None):
                 raise pairing.PairError("Stopped. Nothing was paired.")
         if fail:
             raise pairing.PairError(fail)
+        if not confirm(["apple", "brick", "cloud", "delta"]):
+            raise pairing.PairError("Not paired: the words did not match on this computer.")
         return identity.Peer(fp="d" * 64, name="New")
     monkeypatch.setattr(pairing, "pair", fake_pair)
 
@@ -2190,6 +2218,9 @@ def test_pair_start_streams_words_then_done_after_the_phone_is_in_state(tmp_path
             assert words["words"] == ["apple", "brick", "cloud", "delta"]
             waiting = await pair_event(c, "waiting")
             assert waiting["words"] == ["apple", "brick", "cloud", "delta"] and "Confirm" in waiting["message"]
+            confirm_ev = await pair_event(c, "confirm")
+            assert confirm_ev["confirmed"] is False
+            assert (await c.call("pair.confirm"))["result"] == {"confirmed": True}
             done = await pair_event(c, "done")
             assert done["phone"] == "d" * 64
             assert len(seen) > before and any(p["name"] == "New" for p in svc.state()["phones"])

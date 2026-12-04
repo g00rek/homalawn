@@ -14,6 +14,7 @@ import datetime
 import json
 import os
 import re
+import tempfile
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,9 +28,9 @@ class Config:
     package: str | None = None
 
 
-def path() -> Path:
+def path(*, migrate: bool = True) -> Path:
     p = env.get("CONFIG")
-    return Path(p) if p else env.config_dir() / "config.toml"
+    return Path(p) if p else env.config_dir(migrate=migrate) / "config.toml"
 
 
 def _raw() -> dict:
@@ -108,10 +109,17 @@ def dumps(raw: dict) -> str:
 
 def _write(raw: dict) -> None:
     p = path()
-    p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_name(p.name + ".homalawn-tmp")
-    tmp.write_text(dumps(raw))
-    os.replace(tmp, p)
+    target = p.resolve() if p.is_symlink() else p
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_s = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".homalawn-tmp", dir=str(target.parent))
+    tmp = Path(tmp_s)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(dumps(raw))
+        os.replace(tmp, target)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def _merge(raw: dict, cfg: Config) -> dict:
@@ -122,6 +130,10 @@ def _merge(raw: dict, cfg: Config) -> dict:
         raw.pop("serial", None)
     else:
         raw["serial"] = cfg.serial
+    if cfg.package is None:
+        raw.pop("package", None)
+    else:
+        raw["package"] = cfg.package
     return raw
 
 

@@ -54,6 +54,10 @@ PREAMBLE = (
 
 # Homa Lawn's tools as a person would say what happened (the window shows "used: ...").
 TOOL_LABELS = {
+    "phone_list": "Listed the paired phones", "phone_select": "Chose the phone",
+    "phone_claim": "Reserved the phone", "phone_release": "Released the phone",
+    "phone_queue": "Checked the phone queue", "phone_install": "Installed a test app",
+    "phone_share": "Shared a file to the phone",
     "phone_status": "Checked the phone", "phone_apps": "Listed the apps", "phone_layout": "Read the home screen",
     "phone_layout_apply": "Rearranged the home screen", "phone_place": "Placed an app",
     "phone_remove": "Removed an item", "phone_folder_create": "Made a folder", "phone_grid": "Changed the grid",
@@ -262,7 +266,13 @@ SPECS: dict[str, Spec] = {s.id: s for s in [
 def names() -> dict[str, str]:
     """Omarchy's agent ids and names, for agents the chat does not support."""
     from . import agents
-    return {a.id: a.name for a in agents.REGISTRY.values()} | {"opencode": "OpenCode", "muse": "Muse Code"}
+    extra = {
+        "opencode": "OpenCode", "muse": "Muse Code", "ori": "Ori", "kimi": "Kimi",
+        "qwen": "Qwen Code", "dsh": "DeepSeek Harness", "mcode": "MiniMax Code",
+        "kiro-cli": "Kiro CLI", "freebuff": "Freebuff", "kilo": "Kilo", "devin": "Devin CLI",
+        "amp": "Amp", "commandcode": "Command Code",
+    }
+    return {a.id: a.name for a in agents.REGISTRY.values()} | extra
 
 
 def workdir() -> Path:
@@ -293,6 +303,10 @@ def _toml_str(s: str) -> str:
     return json.dumps(s)          # a JSON string is a TOML basic string
 
 
+def _toml_key(k: str) -> str:
+    return k if re.fullmatch(r"[A-Za-z0-9_-]+", k) else _toml_str(k)
+
+
 def _codex_other_servers() -> list[str]:
     """The MCP servers in the user's Codex config other than ours (switched off for the chat)."""
     import tomllib
@@ -302,7 +316,7 @@ def _codex_other_servers() -> list[str]:
     except (OSError, ValueError):
         return []
     servers = data.get("mcp_servers") if isinstance(data.get("mcp_servers"), dict) else {}
-    return [k for k in servers if k != SERVER and re.fullmatch(r"[A-Za-z0-9_-]+", k)]
+    return [_toml_key(k) for k in servers if isinstance(k, str) and k and k != SERVER]
 
 
 # Codex features that add tools beyond Homa Lawn's (a real run listed them: ChatGPT apps and
@@ -364,7 +378,8 @@ def command(agent: str, prompt: str, session: str | None, phone: str | None, cwd
 
 def _installed(exe: str) -> bool:
     from . import agents
-    return agents.installed(types.SimpleNamespace(exe=exe))
+    found = next((a for a in agents.REGISTRY.values() if a.exe == exe), None)
+    return agents.installed(found if found is not None else types.SimpleNamespace(exe=exe))
 
 
 def _has_entry(agent: str) -> bool:
@@ -389,9 +404,11 @@ class Chat:
 
     def __init__(self, default: Callable[[], str | None], on_change: Callable[[], None] = lambda: None,
                  path: Path | None = None, installed: Callable[[str], bool] = _installed,
-                 has_entry: Callable[[str], bool] = _has_entry, timeout: float = RUN_TIMEOUT_S):
+                 has_entry: Callable[[str], bool] = _has_entry, timeout: float = RUN_TIMEOUT_S,
+                 on_finish: Callable[[str], None] = lambda s: None):
         self._default = default
         self.on_change = on_change
+        self.on_finish = on_finish
         self.path = path or (env.state_dir() / "chat.json")
         self._installed = installed
         self._has_entry = has_entry
@@ -447,6 +464,7 @@ class Chat:
         return self.who
 
     def _who(self) -> dict:
+        from . import agents
         aid = self._default()
         if not aid:
             return {"id": None, "name": None, "supported": False, "installed": False,
@@ -454,9 +472,17 @@ class Chat:
         spec = SPECS.get(aid)
         name = spec.name if spec else names().get(aid, aid)
         if spec is None:
+            if aid in agents.REGISTRY:
+                if self._has_entry(aid):
+                    return {"id": aid, "name": name, "supported": False, "installed": True,
+                            "why": f"{name} is not supported in this chat yet. You can still use it from the "
+                                   "terminal: Homa Lawn is in its settings."}
+                return {"id": aid, "name": name, "supported": False, "installed": True,
+                        "why": f"{name} is not supported in this chat yet. Connect it under Coding agents below "
+                               "to use Homa Lawn with it from the terminal."}
             return {"id": aid, "name": name, "supported": False, "installed": True,
-                    "why": f"{name} is not supported in this chat yet. You can still use it from the "
-                           "terminal: Homa Lawn is in its settings."}
+                    "why": f"{name} is not supported in this chat yet. Add `homalawn mcp` to its MCP settings "
+                           "to use it from the terminal."}
         if not self._installed(spec.exe):
             return {"id": aid, "name": name, "supported": True, "installed": False, "setup": "install",
                     "why": f"{name} is your default agent but is not installed yet. Open it once from "
@@ -464,7 +490,7 @@ class Chat:
         if spec.needs_entry and not self._has_entry(aid):
             return {"id": aid, "name": name, "supported": True, "installed": False, "setup": "connect",
                     "why": f"Homa Lawn is not in {name}'s settings, so it cannot reach your phone. "
-                           "Connect it in Settings, then come back."}
+                           "Connect it below on the Agents page, then come back."}
         return {"id": aid, "name": name, "supported": True, "installed": True, "why": None}
 
     def snapshot(self) -> dict:
@@ -574,15 +600,16 @@ class Chat:
         failure: str | None = None
         done = False
         err_tail = bytearray()
+        prev_session = self.session
+        conv = self.conversation
+        chosen: str | None = None
         try:
             cwd = workdir()
-            argv, stdin, chosen = command(spec.id, prompt, self.session, phone, cwd)
-            if chosen:
-                self.session = chosen
+            argv, stdin, chosen = command(spec.id, prompt, prev_session, phone, cwd)
             exe = shutil.which(argv[0])
             if not exe:
                 raise ChatError("not_installed", f"{spec.name} is not installed (not on PATH).")
-            child_env = {**os.environ, "HOMALAWN_SESSION": f"chat:{self.conversation}",
+            child_env = {**os.environ, "HOMALAWN_SESSION": f"chat:{conv}",
                          "HOMALAWN_SESSION_PID": str(os.getpid()),
                          "HOMALAWN_SESSION_NAME": "Homa Lawn chat"}
             if phone:
@@ -643,6 +670,8 @@ class Chat:
             code = await asyncio.wait_for(proc.wait(), 10)
             if not self._cancelled and not done and failure is None:
                 failure = _reason(err_tail.decode("utf-8", "replace")) or f"it stopped (exit code {code})"
+            if chosen and self.session is None and done and failure is None and not self._cancelled and self.conversation == conv:
+                self.session = chosen
         except asyncio.TimeoutError:
             failure = f"it did not finish within {int(self.timeout // 60) or 1} minutes"
             self._kill()
@@ -670,5 +699,7 @@ class Chat:
             if self._push is not None:
                 self._push.cancel()
                 self._push = None
+            with contextlib.suppress(Exception):
+                self.on_finish(f"chat:{conv}")
             self._save()
             self.on_change()

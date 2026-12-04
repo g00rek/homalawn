@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import socket
 import tempfile
 import threading
@@ -37,6 +38,7 @@ class Server:
 
     def close(self):
         self.sock.close()
+        shutil.rmtree(self.dir, ignore_errors=True)
 
 
 @pytest.fixture
@@ -86,7 +88,8 @@ def test_a_missing_socket_is_queue_down(tmp_path):
 
 
 def test_a_refusing_socket_is_queue_down(tmp_path):
-    path = str(tempfile.mkdtemp(prefix="hq")) + "/dead.sock"
+    d = tempfile.mkdtemp(prefix="hq")
+    path = os.path.join(d, "dead.sock")
     s = socket.socket(socket.AF_UNIX)
     s.bind(path)   # bound, never listening: connection refused
     try:
@@ -94,6 +97,7 @@ def test_a_refusing_socket_is_queue_down(tmp_path):
             QueueClient(path).status()
     finally:
         s.close()
+        shutil.rmtree(d, ignore_errors=True)
 
 
 def test_a_silent_service_times_out_as_queue_down(server):

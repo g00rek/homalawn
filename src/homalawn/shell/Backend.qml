@@ -154,6 +154,7 @@ Item {
     if (wasUp) {
       state = null
       pairState = null
+      chat = null
       var orphans = waiting
       waiting = ({})
       for (var id in orphans) deliver(orphans[id], offline(), null)

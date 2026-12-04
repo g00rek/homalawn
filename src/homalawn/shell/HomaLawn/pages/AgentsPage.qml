@@ -366,14 +366,14 @@ Item {
         width: view.width
         height: role === "user" || role === "agent" ? bubble.height : (role === "step" ? 18 : noteText.implicitHeight)
 
-        // The agent writes Markdown (lists, bold); the user's own words stay plain text.
-        readonly property bool markdown: role === "agent"
+        // Plain text on purpose (Omarchy plugin UI safety): agent replies may quote text read from
+        // the phone, and MarkdownText/AutoText would fetch remote image URLs in unsandboxed QML.
         Txt {
           id: measure
           visible: false
           text: line.text
           font.pixelSize: Theme.body
-          textFormat: line.markdown ? Text.MarkdownText : Text.PlainText
+          textFormat: Text.PlainText
         }
         Rectangle {
           id: bubble
@@ -394,7 +394,7 @@ Item {
             readOnly: true
             selectByMouse: true
             wrapMode: TextEdit.Wrap
-            textFormat: line.markdown ? TextEdit.MarkdownText : TextEdit.PlainText
+            textFormat: TextEdit.PlainText
             color: Theme.brightForeground
             selectionColor: Theme.accent
             font.family: Theme.font
@@ -526,7 +526,7 @@ Item {
         horizontalAlignment: Text.AlignHCenter
         wrapMode: Text.Wrap
         text: (page.agent && page.agent.why ? page.agent.why : "")
-              + (page.agent && page.agent.id && !page.agent.supported ? " The chat works with Claude Code, Codex and Gemini." : "")
+              + (page.agent && page.agent.id && !page.agent.supported ? " The chat works with Claude Code and Codex." : "")
         color: Theme.foreground
         font.pixelSize: Theme.small
       }

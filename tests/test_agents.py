@@ -147,12 +147,75 @@ def test_config_paths_follow_the_agents_own_variables(monkeypatch, tmp_path):
 
 
 def test_every_omarchy_agent_is_supported_or_says_why_not():
-    omarchy = {"pi", "omp", "opencode", "claude", "codex", "grok", "gemini", "openclaw", "hermes",
+    omarchy = {"pi", "omp", "opencode", "claude", "codex", "grok", "agy", "gemini", "openclaw", "hermes",
                "copilot", "crush", "cursor-agent", "muse"}
     assert set(agents.REGISTRY) | set(agents.UNSUPPORTED) == omarchy
     assert not set(agents.REGISTRY) & set(agents.UNSUPPORTED)
     for a in agents.REGISTRY.values():
         assert a.source and (a.add and a.remove or a.write and a.erase)
+
+
+def test_native_mise_lazy_shims_and_account_wrappers_do_not_count_without_mise_install(tmp_path, monkeypatch):
+    shims = tmp_path / ".local" / "share" / "mise" / "shims"
+    wrappers = tmp_path / ".local" / "share" / "mise" / "command-wrappers" / "bin"
+    tools = tmp_path / "tools"
+    for name in ("claude", "copilot", "omp", "agy", "cursor-agent"):
+        exe(shims, name, "\x7fELF native mise shim binary")
+    exe(wrappers, "claude", "#!/bin/bash\nexec claude \"$@\"\n")
+    exe(tools, "mise")
+    monkeypatch.setenv("PATH", os.pathsep.join([str(wrappers), str(shims), str(tools)]))
+    assert agents.installed(agents.REGISTRY["claude"], FakeRun()) is False
+    assert agents.installed(agents.REGISTRY["copilot"], FakeRun()) is False
+    assert agents.installed(agents.REGISTRY["omp"], FakeRun()) is False
+    assert agents.installed(agents.REGISTRY["omp"], FakeRun(mise_has=("oh-my-pi",))) is True
+    assert agents.installed(agents.REGISTRY["agy"], FakeRun(mise_has=("antigravity-cli",))) is True
+    assert agents.sync(run=FakeRun()) == ["No coding agent Homa Lawn works with is installed yet; the service adds it "
+                                          "to one installed later."]
+    # A real user install later on PATH (e.g. ~/.local/bin/cursor-agent) still counts even with a mise shim ahead
+    user_bin = tmp_path / ".local" / "bin"
+    exe(user_bin, "cursor-agent", "\x7fELF real cursor")
+    monkeypatch.setenv("PATH", os.pathsep.join([str(shims), str(user_bin), str(tools)]))
+    assert agents.installed(agents.REGISTRY["cursor-agent"], FakeRun()) is True
+
+
+def test_claude_secondary_omarchy_accounts_mirror_registration(bin_, tmp_path, monkeypatch):
+    exe(bin_, "claude")
+    sec_home = tmp_path / "claude-work"
+    sec_home.mkdir()
+    (sec_home / ".claude.json").write_text(json.dumps({"oauthAccount": "work"}))
+    state_dir = tmp_path / "xdg-state"
+    reg = state_dir / "omarchy" / "agents" / "accounts" / "claude.json"
+    reg.parent.mkdir(parents=True)
+    reg.write_text(json.dumps({"active": "work", "accounts": [
+        {"id": "main", "home": "", "primary": True},
+        {"id": "work", "home": str(sec_home)},
+    ]}))
+    monkeypatch.setenv("XDG_STATE_HOME", str(state_dir))
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+
+    def effect(name, argv):
+        f = agents.claude_config()
+        f.parent.mkdir(parents=True, exist_ok=True)
+        data = json.loads(f.read_text()) if f.exists() else {}
+        servers = data.setdefault("mcpServers", {})
+        if argv[2] == "add":
+            servers["homalawn"] = {"type": "stdio", "command": "homalawn", "args": ["mcp"], "env": {}}
+        else:
+            servers.pop("homalawn", None)
+        f.write_text(json.dumps(data))
+
+    seen_env = {}
+
+    def run_cmd(cmd, input=None, capture_output=True, text=True, timeout=None, env=None, cwd=None):
+        seen_env.update(env or {})
+        return FakeRun(effect)(cmd, input=input, capture_output=capture_output, text=text,
+                               timeout=timeout, env=env, cwd=cwd)
+
+    agents.sync(run=run_cmd)
+    assert seen_env.get("OMARCHY_AGENT_CLAUDE_HOME") == ""
+    assert json.loads((sec_home / ".claude.json").read_text())["mcpServers"]["homalawn"]["command"] == "homalawn"
+    agents.unregister_all(run=run_cmd)
+    assert "homalawn" not in json.loads((sec_home / ".claude.json").read_text()).get("mcpServers", {})
 
 
 # -- installed? ---------------------------------------------------------------------------------

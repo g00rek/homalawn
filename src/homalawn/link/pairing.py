@@ -22,6 +22,7 @@ which the two sides are started does not matter.
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import socket
 import threading
@@ -85,7 +86,8 @@ def pair(host: str, port: int, *, confirm: Callable[[list[str]], bool], say: Cal
          name: str | None = None, timeout: float = 10.0, show_words: Callable[[list[str]], None] | None = None,
          retry_s: float = CLOSED_RETRY_S, wait_closed_s: float = CLOSED_WAIT_S,
          sleep: Callable[[float], None] | None = None, clock: Callable[[], float] | None = None,
-         stop: threading.Event | None = None, on_conn: Callable[[Conn], None] | None = None) -> Peer:
+         stop: threading.Event | None = None, on_conn: Callable[[Conn], None] | None = None,
+         verify_peer: Callable[[str, dict], None] | None = None) -> Peer:
     """Pair with the phone at host:port. While the phone answers `pairing_closed`, say once how to
     open pairing there and ask again every `retry_s` seconds for up to `wait_closed_s` (Ctrl+C
     stops it: KeyboardInterrupt passes through, nothing is pinned). A phone that already trusts
@@ -171,11 +173,11 @@ def pair(host: str, port: int, *, confirm: Callable[[list[str]], bool], say: Cal
                     continue
                 raise PairError(f"The connection to the phone at {addr} broke ({e}); nothing was paired.")
             return _finish(conn, ident, addr, host, port, r, nonce_phone, nonce_desktop, revealed,
-                           name=name, confirm=confirm, say=say, show_words=show_words)
+                           name=name, confirm=confirm, say=say, show_words=show_words, verify_peer=verify_peer)
 
 
 def _finish(conn: Conn, ident, addr: str, host: str, port: int, r, nonce_phone: bytes, nonce_desktop: bytes,
-            revealed, *, name, confirm, say, show_words) -> Peer:
+            revealed, *, name, confirm, say, show_words, verify_peer=None) -> Peer:
     words = sas.sas(conn.peer_der, ident.cert_der, nonce_phone, nonce_desktop)
     if not isinstance(revealed, dict) or revealed.get("words") != words:
         # the phone's own derivation disagrees: a different certificate is in the middle
@@ -198,7 +200,20 @@ def _finish(conn: Conn, ident, addr: str, host: str, port: int, r, nonce_phone: 
         why = {"rejected": "Reject was tapped on the phone", "timeout": "nobody answered on the phone within 2 minutes",
                "dismissed": "the request was dismissed on the phone"}.get(outcome.get("outcome"), "the phone did not accept")
         raise PairError(f"Not paired: {why}. Nothing was saved on either side.")
-    if not confirm(words):
+    if verify_peer is not None:
+        try:
+            verify_peer(conn.peer_fp, outcome)
+        except PairError:
+            with contextlib.suppress(LinkError, OSError, ConnectionError):
+                conn.call("link.unpair")
+            raise
+    try:
+        matched = confirm(words)
+    except BaseException:
+        with contextlib.suppress(LinkError, OSError, ConnectionError):
+            conn.call("link.unpair")
+        raise
+    if not matched:
         try:
             conn.call("link.unpair")
             gone = "The phone has forgotten this computer again."
