@@ -1,0 +1,566 @@
+From 4ed25122d49cd8308cdebc705284ed3881d96328 Mon Sep 17 00:00:00 2001
+From: g00rek <76205606+g00rek@users.noreply.github.com>
+Date: Fri, 4 Dec 2026 07:42:04 +0100
+Subject: [PATCH] Homa Lawn: harden link handshakes, pairing limits, share,
+ updates and exports (patch 0040)
+
+Gate incoming connections in LinkServer before allocating threads or adding sockets to pending/all. Group IPv6 pairing rate-limits by /64 prefix and bound PairingGate's attempts map. Key recently finished pairings per peer fingerprint in Pairing and keep unrevealed pairing slots on a 10s deadline until pair.reveal extends them to 120s. Report link_fp in launcher.ping so USB setup can cross-check the link certificate over adb. Serialize launcher.nova_convert and launcher.share, add UUID suffixes to exported DB files, cap Nova backup decompression at 128 MiB, guard OmalawnUpdate against clobbering an already staged APK when a new upload fails, bound MainBuilt.ensure main-thread waits to 30s, guard LocalNetwork and MediaPermission helper activities across rotation, require default-home role and unlocked keyguard in Share with bounded staged parts, and check keystore file existence in homalawn.gradle.
+---
+ homalawn.gradle                               |  2 +-
+ .../lawnchair/backup/NovaBackupConverter.kt   | 13 ++++-
+ .../src/app/lawnchair/omalawn/LayoutIo.kt     |  3 +-
+ .../src/app/lawnchair/omalawn/MainBuilt.kt    | 14 +++++-
+ .../app/lawnchair/omalawn/MediaPermission.kt  |  9 ++++
+ lawnchair/src/app/lawnchair/omalawn/NovaIo.kt |  3 +-
+ .../app/lawnchair/omalawn/OmalawnCommands.kt  |  7 ++-
+ .../app/lawnchair/omalawn/OmalawnUpdate.kt    | 20 ++++----
+ lawnchair/src/app/lawnchair/omalawn/Share.kt  | 48 +++++++++++++++++--
+ .../app/lawnchair/omalawn/link/LinkServer.kt  | 16 +++++--
+ .../lawnchair/omalawn/link/LocalNetwork.kt    | 14 +++++-
+ .../src/app/lawnchair/omalawn/link/Pairing.kt | 25 ++++++++--
+ .../app/lawnchair/omalawn/link/PairingGate.kt | 26 ++++++++--
+ 13 files changed, 168 insertions(+), 32 deletions(-)
+
+diff --git a/homalawn.gradle b/homalawn.gradle
+index 92554e3423..d053a882c7 100644
+--- a/homalawn.gradle
++++ b/homalawn.gradle
+@@ -41,7 +41,7 @@ def hlSigning = [
+         keyAlias     : hlEnv.HOMALAWN_SIGNING_KEY_ALIAS ?: hlSigningProps.getProperty("keyAlias"),
+         keyPassword  : hlEnv.HOMALAWN_SIGNING_KEY_PASSWORD ?: hlSigningProps.getProperty("keyPassword"),
+ ]
+-def hlHaveKey = hlSigning.values().every { it } && new File(hlSigning.storeFile).isFile()
++def hlHaveKey = hlSigning.values().every { it } && file(hlSigning.storeFile).isFile()
+ 
+ // -- the Lawnchair name in what a person sees ---------------------------------------------------
+ final def BRAND_KEYS = [
+diff --git a/lawnchair/src/app/lawnchair/backup/NovaBackupConverter.kt b/lawnchair/src/app/lawnchair/backup/NovaBackupConverter.kt
+index c330712d2f..06d4f91149 100644
+--- a/lawnchair/src/app/lawnchair/backup/NovaBackupConverter.kt
++++ b/lawnchair/src/app/lawnchair/backup/NovaBackupConverter.kt
+@@ -495,9 +495,12 @@ class NovaBackupConverter(
+         val pfd = context.contentResolver.openFileDescriptor(uri, "r")
+             ?: throw IllegalStateException("Unable to open backup URI")
+         val destCanonical = destDir.canonicalPath
++        val maxExtractedBytes = 128L shl 20 // 128 MiB cap against zip-bomb backups
++        var totalWritten = 0L
+         pfd.use {
+             FileInputStream(it.fileDescriptor).use { fis ->
+                 ZipInputStream(fis).use { zis ->
++                    val buf = ByteArray(16 * 1024)
+                     var entry = zis.nextEntry
+                     while (entry != null) {
+                         if (!entry.isDirectory && entry.name in fileNames) {
+@@ -506,7 +509,15 @@ class NovaBackupConverter(
+                                 "Zip entry outside target dir: ${entry.name}"
+                             }
+                             outFile.parentFile?.mkdirs()
+-                            FileOutputStream(outFile).use { fos -> zis.copyTo(fos) }
++                            FileOutputStream(outFile).use { fos ->
++                                while (true) {
++                                    val n = zis.read(buf)
++                                    if (n < 0) break
++                                    totalWritten += n
++                                    check(totalWritten <= maxExtractedBytes) { "Nova backup exceeds maximum unpacked size" }
++                                    fos.write(buf, 0, n)
++                                }
++                            }
+                         }
+                         entry = zis.nextEntry
+                     }
+diff --git a/lawnchair/src/app/lawnchair/omalawn/LayoutIo.kt b/lawnchair/src/app/lawnchair/omalawn/LayoutIo.kt
+index a08e9cf8d5..7f56e11706 100644
+--- a/lawnchair/src/app/lawnchair/omalawn/LayoutIo.kt
++++ b/lawnchair/src/app/lawnchair/omalawn/LayoutIo.kt
+@@ -18,6 +18,7 @@ import com.android.launcher3.model.OmalawnDbAccess
+ import com.android.launcher3.util.Executors.MAIN_EXECUTOR
+ import com.android.launcher3.util.Executors.MODEL_EXECUTOR
+ import java.io.File
++import java.util.UUID
+ import java.util.concurrent.ExecutionException
+ import java.util.concurrent.FutureTask
+ import java.util.concurrent.TimeUnit
+@@ -53,7 +54,7 @@ object LayoutIo {
+         commitPendingDeletes()
+         val dir = OmalawnCommands.privateDir(ctx)
+         sweep(dir)
+-        val out = File(dir, "export-${System.currentTimeMillis()}.db")
++        val out = File(dir, "export-${System.currentTimeMillis()}-${UUID.randomUUID()}.db")
+         val forceCopy = params.optString("via") == "copy"
+         val how = onModel {
+             val db = model.modelDbController.db
+diff --git a/lawnchair/src/app/lawnchair/omalawn/MainBuilt.kt b/lawnchair/src/app/lawnchair/omalawn/MainBuilt.kt
+index b461bb753c..8f8c81221c 100644
+--- a/lawnchair/src/app/lawnchair/omalawn/MainBuilt.kt
++++ b/lawnchair/src/app/lawnchair/omalawn/MainBuilt.kt
+@@ -5,6 +5,8 @@ import android.os.Looper
+ import com.android.launcher3.InvariantDeviceProfile
+ import com.android.launcher3.LauncherAppState
+ import com.android.launcher3.util.Executors.MAIN_EXECUTOR
++import java.util.concurrent.TimeUnit
++import java.util.concurrent.TimeoutException
+ 
+ /**
+  * Launcher3's app objects are built on the main thread, never by a request (patch 0036).
+@@ -34,7 +36,17 @@ object MainBuilt {
+     fun ensure(ctx: Context) {
+         if (built) return
+         val app = ctx.applicationContext
+-        if (Looper.myLooper() == Looper.getMainLooper()) build(app) else MAIN_EXECUTOR.submit { build(app) }.get()
++        if (Looper.myLooper() == Looper.getMainLooper()) {
++            build(app)
++            return
++        }
++        val fut = MAIN_EXECUTOR.submit { build(app) }
++        try {
++            fut.get(30, TimeUnit.SECONDS)
++        } catch (e: TimeoutException) {
++            fut.cancel(false)
++            throw OmalawnError("busy", "busy: Homa Lawn is still starting on the main thread")
++        }
+     }
+ 
+     private fun build(ctx: Context) {
+diff --git a/lawnchair/src/app/lawnchair/omalawn/MediaPermission.kt b/lawnchair/src/app/lawnchair/omalawn/MediaPermission.kt
+index ff28f01878..566a2947cc 100644
+--- a/lawnchair/src/app/lawnchair/omalawn/MediaPermission.kt
++++ b/lawnchair/src/app/lawnchair/omalawn/MediaPermission.kt
+@@ -116,10 +116,19 @@ class MediaPermissionActivity : Activity() {
+             return
+         }
+         perm = p
++        if (savedInstanceState != null) {
++            askedAt = savedInstanceState.getLong("askedAt", SystemClock.elapsedRealtime())
++            return
++        }
+         askedAt = SystemClock.elapsedRealtime()
+         requestPermissions(arrayOf(p), MediaPermission.REQUEST_CODE)
+     }
+ 
++    override fun onSaveInstanceState(outState: Bundle) {
++        super.onSaveInstanceState(outState)
++        outState.putLong("askedAt", askedAt)
++    }
++
+     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+         val p = perm
+diff --git a/lawnchair/src/app/lawnchair/omalawn/NovaIo.kt b/lawnchair/src/app/lawnchair/omalawn/NovaIo.kt
+index 30362973fd..8b43329783 100644
+--- a/lawnchair/src/app/lawnchair/omalawn/NovaIo.kt
++++ b/lawnchair/src/app/lawnchair/omalawn/NovaIo.kt
+@@ -9,6 +9,7 @@ import app.lawnchair.backup.NovaBackupConverter
+ import app.lawnchair.preferences2.PreferenceManager2
+ import com.patrykmichalik.opto.core.firstBlocking
+ import java.io.File
++import java.util.UUID
+ import kotlinx.coroutines.runBlocking
+ import org.json.JSONObject
+ 
+@@ -47,7 +48,7 @@ object NovaIo {
+             } catch (e: Exception) {
+                 throw OmalawnError(BAD_BACKUP, "$BAD_BACKUP: not a Nova backup Homa Lawn can read (${e.javaClass.simpleName}: ${e.message})")
+             }
+-            val out = File(dir, "export-nova-${System.currentTimeMillis()}.db")
++            val out = File(dir, "export-nova-${System.currentTimeMillis()}-${UUID.randomUUID()}.db")
+             val shortcuts = try {
+                 runBlocking { converter.stageWorkspaceDb(info, glance, out) }
+             } catch (e: Exception) {
+diff --git a/lawnchair/src/app/lawnchair/omalawn/OmalawnCommands.kt b/lawnchair/src/app/lawnchair/omalawn/OmalawnCommands.kt
+index a39a7587c6..1271e13e76 100644
+--- a/lawnchair/src/app/lawnchair/omalawn/OmalawnCommands.kt
++++ b/lawnchair/src/app/lawnchair/omalawn/OmalawnCommands.kt
+@@ -70,6 +70,8 @@ object OmalawnCommands {
+         "launcher.layout_import",
+         "launcher.look_show", // settings and pictures (patch 0031)
+         "launcher.look_put", // copies over the pictures a local show of the same computer reads (patch 0031)
++        "launcher.nova_convert",
++        "launcher.share",
+     )
+     private const val LOCK_WAIT_S = 90L
+     private val lock = ReentrantLock(true)
+@@ -91,7 +93,10 @@ object OmalawnCommands {
+             "link.ping" -> JSONObject().put("t", System.currentTimeMillis())
+             "link.hello" -> hello(ctx, paired, caller)
+             "launcher.apps_list" -> appsList(ctx)
+-            "launcher.ping" -> DeviceId.into(ctx, ping(ctx).put("installed_at", ThemeWallpapers.installedAt(ctx))) // patch 0017, 0038
++            "launcher.ping" -> DeviceId.into(
++                ctx,
++                ping(ctx).put("installed_at", ThemeWallpapers.installedAt(ctx)).put("link_fp", Identity.fingerprint()),
++            ) // patch 0017, 0038, 0040
+             // starts the home screen load if nothing else will (no launcher activity), waits a
+             // little; touches nothing that blocks on the main thread (db is null until it exists)
+             "launcher.ensure_loaded" -> JSONObject()
+diff --git a/lawnchair/src/app/lawnchair/omalawn/OmalawnUpdate.kt b/lawnchair/src/app/lawnchair/omalawn/OmalawnUpdate.kt
+index 5063c92f78..7474919c62 100644
+--- a/lawnchair/src/app/lawnchair/omalawn/OmalawnUpdate.kt
++++ b/lawnchair/src/app/lawnchair/omalawn/OmalawnUpdate.kt
+@@ -158,10 +158,12 @@ object OmalawnUpdate {
+ 
+     private fun finish(ctx: Context, part: File, sha: String, size: Long, name: String, computer: String): JSONObject {
+         val apk = File(part.parentFile, "$PREFIX$sha.apk")
++        var replacedExisting = false
+         try {
+             if (sha256(part) != sha) throw OmalawnError(BAD_HASH, "$BAD_HASH: the file that arrived does not have the sha256 that was sent")
++            val info = check(ctx, part)
++            replacedExisting = true
+             if (!part.renameTo(apk)) error("cannot keep the update")
+-            val info = check(ctx, apk)
+             // only the newest checked update stays
+             apk.parentFile?.listFiles()?.filter { it.name.startsWith(PREFIX) && it != apk }?.forEach { it.delete() }
+             clearDeferred(ctx) // an older offer waiting for the unlock is replaced by this one
+@@ -207,14 +209,16 @@ object OmalawnUpdate {
+                 .put("silent", silent)
+                 .put("deferred_until_unlock", deferred)
+         } catch (e: Throwable) {
+-            // a session prepared above must never be committed by a later chunk's commitPending
+-            pendingCommit?.let { stale ->
+-                pendingCommit = null
+-                runCatching { ctx.packageManager.packageInstaller.abandonSession(stale.id) }
+-            }
+-            runCatching { clearDeferred(ctx) }
+             part.delete()
+-            apk.delete()
++            if (replacedExisting) {
++                // a session prepared above must never be committed by a later chunk's commitPending
++                pendingCommit?.let { stale ->
++                    pendingCommit = null
++                    runCatching { ctx.packageManager.packageInstaller.abandonSession(stale.id) }
++                }
++                runCatching { clearDeferred(ctx) }
++                apk.delete()
++            }
+             throw e
+         }
+     }
+diff --git a/lawnchair/src/app/lawnchair/omalawn/Share.kt b/lawnchair/src/app/lawnchair/omalawn/Share.kt
+index b72ea234e9..b10c37771c 100644
+--- a/lawnchair/src/app/lawnchair/omalawn/Share.kt
++++ b/lawnchair/src/app/lawnchair/omalawn/Share.kt
+@@ -1,5 +1,6 @@
+ package app.lawnchair.omalawn
+ 
++import android.app.KeyguardManager
+ import android.content.ActivityNotFoundException
+ import android.content.ClipData
+ import android.content.ContentValues
+@@ -8,6 +9,7 @@ import android.content.Intent
+ import android.net.Uri
+ import android.os.Build
+ import android.provider.MediaStore
++import android.system.Os
+ import app.lawnchair.omalawn.link.LinkServer
+ import java.io.File
+ import java.io.FileOutputStream
+@@ -34,10 +36,30 @@ object Share {
+     private const val FOLDER = "Homa Lawn"
+     private const val PART_PREFIX = "share-"
+     private const val MAX_CHUNK = 8 shl 20
++    private const val MAX_TOTAL = 2L shl 30 // 2 GiB cap per shared file
++    private const val MAX_STAGED_FILES = 4
+     private val PART_NAME = Regex("share-[a-z0-9._-]{1,58}")
+ 
++    private fun checkCanOpenShare(ctx: Context) {
++        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
++            throw OmalawnError("unsupported", "unsupported: sharing files needs Android 10 or newer")
++        }
++        if (HomeRole.missing(ctx)) {
++            throw OmalawnError(
++                SHARE_FAILED,
++                "$SHARE_FAILED: set Homa Lawn as the default home app on the phone first so Android allows opening the share screen",
++            )
++        }
++        if (ctx.getSystemService(KeyguardManager::class.java)?.isDeviceLocked == true) {
++            throw OmalawnError(SHARE_FAILED, "$SHARE_FAILED: unlock the phone first before sharing a file")
++        }
++    }
++
+     fun share(ctx: Context, params: JSONObject): JSONObject {
+-        if (params.optBoolean("check")) return JSONObject().put("ok", true)
++        if (params.optBoolean("check")) {
++            checkCanOpenShare(ctx)
++            return JSONObject().put("ok", true)
++        }
+         val path = string(params, "path")
+         val mime = string(params, "mime").lowercase()
+         val pkg = string(params, "package")
+@@ -51,9 +73,7 @@ object Share {
+                 mime.startsWith("image/") -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI to "Pictures/$FOLDER"
+                 else -> throw OmalawnError(BAD_TYPE, "$BAD_TYPE: only video/* and image/* can be shared, not $mime")
+             }
+-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+-                throw OmalawnError("unsupported", "unsupported: sharing files needs Android 10 or newer")
+-            }
++            checkCanOpenShare(ctx)
+             val uri = insert(ctx, file, collection, folder, mime, display)
+             val send = Intent(Intent.ACTION_SEND)
+                 .setType(mime)
+@@ -100,6 +120,7 @@ object Share {
+                 val out = File(dir, name)
+                 if (offset == 0L) {
+                     dropStale(dir)
++                    evictExcessParts(dir, keepName = name)
+                 } else if (!out.isFile || offset != out.length()) {
+                     val expected = if (out.isFile) out.length() else 0L
+                     throw OmalawnError(
+@@ -108,7 +129,12 @@ object Share {
+                         JSONObject().put("expected", expected),
+                     )
+                 }
++                if (offset + blob.length() > MAX_TOTAL) {
++                    out.delete()
++                    throw OmalawnError("too_large", "too_large: shared files may be at most ${MAX_TOTAL shr 30} GiB")
++                }
+                 FileOutputStream(out, offset != 0L).use { o -> blob.inputStream().use { it.copyTo(o) } }
++                runCatching { Os.chmod(out.absolutePath, 384) } // 0600
+                 JSONObject().put("path", out.absolutePath).put("received", out.length())
+             }
+         } finally {
+@@ -122,6 +148,18 @@ object Share {
+         dir.listFiles()?.forEach { if (it.name.startsWith(PART_PREFIX) && it.lastModified() < old) it.delete() }
+     }
+ 
++    /** Caps concurrent unfinished share staging files so interrupted transfers cannot fill app storage. */
++    private fun evictExcessParts(dir: File, keepName: String) {
++        val parts = dir.listFiles()
++            ?.filter { it.name.startsWith(PART_PREFIX) && it.name != keepName }
++            ?.sortedBy { it.lastModified() }
++            ?: return
++        val dropCount = parts.size - (MAX_STAGED_FILES - 1)
++        if (dropCount > 0) {
++            parts.take(dropCount).forEach { it.delete() }
++        }
++    }
++
+     /** The computer's file name without folders or control characters, at most 120 characters. */
+     private fun displayName(name: String?, fallback: String): String {
+         val clean = name.orEmpty().substringAfterLast('/').substringAfterLast('\\')
+@@ -154,7 +192,7 @@ object Share {
+             }
+             val done = resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+             if (done != 1) error("the gallery did not finish $uri")
+-        } catch (e: Exception) {
++        } catch (e: Throwable) {
+             runCatching { resolver.delete(uri, null, null) }
+             throw e
+         }
+diff --git a/lawnchair/src/app/lawnchair/omalawn/link/LinkServer.kt b/lawnchair/src/app/lawnchair/omalawn/link/LinkServer.kt
+index f86839747e..5bdcb3d0b0 100644
+--- a/lawnchair/src/app/lawnchair/omalawn/link/LinkServer.kt
++++ b/lawnchair/src/app/lawnchair/omalawn/link/LinkServer.kt
+@@ -257,6 +257,11 @@ object LinkServer {
+      * idle TCP sockets cannot keep a real computer from reaching the TLS handshake.
+      */
+     private fun admit(ctx: Context, s: SSLSocket) {
++        if (!PairingGate.admitHandshake(ctx, s.inetAddress)) {
++            Log.w(TAG, "refusing a connection: over ${PairingGate.MAX_HANDSHAKES} handshakes a minute from one address")
++            runCatching { s.close() }
++            return
++        }
+         all.add(s)
+         val evict = synchronized(slots) {
+             pending.addLast(s)
+@@ -322,6 +327,13 @@ object LinkServer {
+         true
+     }
+ 
++    fun extendPairing(s: Socket, deadlineMs: Long, onDeadline: () -> Unit): Boolean = synchronized(slots) {
++        if (pairingConn !== s) return@synchronized false
++        lifetimes.remove(s)?.cancel(false)
++        lifetimes[s] = timer.schedule({ runCatching(onDeadline) }, deadlineMs, TimeUnit.MILLISECONDS)
++        true
++    }
++
+     /**
+      * The pairing on [s] ended. Accepted: [s] joins the paired set and keeps going (closed when all
+      * [MAX_CONNECTIONS] are taken; the computer then simply dials again). Otherwise [s] is closed once `pair_wait`
+@@ -381,10 +393,6 @@ object LinkServer {
+     private fun serve(ctx: Context, s: SSLSocket) {
+         try {
+             val remote = s.inetAddress
+-            if (!PairingGate.admitHandshake(ctx, remote)) {
+-                Log.w(TAG, "refusing a connection: over ${PairingGate.MAX_HANDSHAKES} handshakes a minute from one address")
+-                return
+-            }
+             s.soTimeout = HANDSHAKE_MS.toInt()
+             val handshakeDeadline = closeLater(s, HANDSHAKE_MS) // also against a byte-by-byte trickle
+             s.startHandshake()
+diff --git a/lawnchair/src/app/lawnchair/omalawn/link/LocalNetwork.kt b/lawnchair/src/app/lawnchair/omalawn/link/LocalNetwork.kt
+index 4ca7e6769e..39a1491a09 100644
+--- a/lawnchair/src/app/lawnchair/omalawn/link/LocalNetwork.kt
++++ b/lawnchair/src/app/lawnchair/omalawn/link/LocalNetwork.kt
+@@ -84,10 +84,19 @@ class LocalNetworkActivity : Activity() {
+             finish()
+             return
+         }
++        if (savedInstanceState != null) {
++            askedAt = savedInstanceState.getLong("askedAt", SystemClock.elapsedRealtime())
++            return
++        }
+         askedAt = SystemClock.elapsedRealtime()
+         requestPermissions(arrayOf(LocalNetwork.PERMISSION), LocalNetwork.REQUEST_CODE)
+     }
+ 
++    override fun onSaveInstanceState(outState: Bundle) {
++        super.onSaveInstanceState(outState)
++        outState.putLong("askedAt", askedAt)
++    }
++
+     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+         if (LocalNetwork.allowed(this)) {
+@@ -96,7 +105,10 @@ class LocalNetworkActivity : Activity() {
+             LinkAsks.refresh(this)
+         } else if (SystemClock.elapsedRealtime() - askedAt < 400) {
+             // answered at once: Android did not show the prompt, so only App info can grant it now
+-            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
++            startActivity(
++                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
++                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
++            )
+         }
+         finish()
+     }
+diff --git a/lawnchair/src/app/lawnchair/omalawn/link/Pairing.kt b/lawnchair/src/app/lawnchair/omalawn/link/Pairing.kt
+index e2dbc93f18..cae9ac33bd 100644
+--- a/lawnchair/src/app/lawnchair/omalawn/link/Pairing.kt
++++ b/lawnchair/src/app/lawnchair/omalawn/link/Pairing.kt
+@@ -44,8 +44,10 @@ import org.json.JSONObject
+  */
+ object Pairing {
+     const val TIMEOUT_MS = 120_000L
++    private const val REVEAL_TIMEOUT_MS = 10_000L
+     private const val WINDOW_MS = 10 * 60_000L
+     private const val MAX_PER_WINDOW = 3
++    private const val MAX_RECENT_PEERS = 256
+     private const val TAG = "OmalawnLink"
+     private const val CHANNEL = app.lawnchair.omalawn.HomaLawnNotifications.PAIRING
+     private const val NOTIFICATION_ID = 47101
+@@ -77,7 +79,7 @@ object Pairing {
+         val commit: ByteArray, // SHA-256("omalawn-commit-v1" ‖ nonce_desktop), sent before nonce_phone
+         val noncePhone: ByteArray,
+         val desktopDer: ByteArray,
+-        val deadline: Long,
++        @Volatile var deadline: Long,
+         val viaHome: Boolean, // taken because the home screen was showing (not the pairing window)
+     ) {
+         val done = CountDownLatch(1)
+@@ -96,7 +98,7 @@ object Pairing {
+     @Volatile var screenWaiting = false
+ 
+     private var current: Session? = null
+-    private val recent = ArrayDeque<Long>() // start times of accepted requests, oldest first
++    private val recentByPeer = HashMap<String, ArrayDeque<Long>>() // peer key -> start times, oldest first
+     private var lastEnd = 0L
+     private var codeSeq = 100 // PendingIntent request codes, fresh for every session
+ 
+@@ -193,16 +195,26 @@ object Pairing {
+             )
+         }
+         val noncePhone = ByteArray(16).also { random.nextBytes(it) }
++        val peerKey = PairingGate.rateKey(conn.inetAddress)
+         val session = synchronized(this) {
+             if (current != null) throw OmalawnError("pair_busy", "another pairing request is waiting for an answer")
+             val now = System.currentTimeMillis()
++            if (recentByPeer.size > MAX_RECENT_PEERS) {
++                val it = recentByPeer.entries.iterator()
++                while (it.hasNext()) {
++                    val q = it.next().value
++                    while (q.isNotEmpty() && now - q.first() >= WINDOW_MS) q.removeFirst()
++                    if (q.isEmpty()) it.remove()
++                }
++            }
++            val recent = recentByPeer.getOrPut(peerKey) { ArrayDeque() }
+             while (recent.isNotEmpty() && now - recent.first() >= WINDOW_MS) recent.removeFirst()
+             if (recent.size >= MAX_PER_WINDOW) {
+                 val wait = (recent.first() + WINDOW_MS - now + 59_999) / 60_000
+                 throw OmalawnError("rate_limited", "try again in $wait minute${if (wait == 1L) "" else "s"}")
+             }
+-            val s = Session(UUID.randomUUID().toString(), conn, fp, name, hex(commit), noncePhone, desktopDer, now + TIMEOUT_MS, viaHome)
+-            if (!LinkServer.enterPairing(conn, TIMEOUT_MS) { finish(ctx, s.token, TIMEOUT) }) {
++            val s = Session(UUID.randomUUID().toString(), conn, fp, name, hex(commit), noncePhone, desktopDer, now + REVEAL_TIMEOUT_MS, viaHome)
++            if (!LinkServer.enterPairing(conn, REVEAL_TIMEOUT_MS) { finish(ctx, s.token, TIMEOUT) }) {
+                 throw OmalawnError("pair_busy", "this connection cannot take the pairing slot")
+             }
+             recent.addLast(now)
+@@ -232,6 +244,9 @@ object Pairing {
+             throw OmalawnError(BAD_COMMIT, "nonce_desktop does not match the commitment")
+         }
+         val words = sas(ctx, Identity.certificate().encoded, session.desktopDer, session.noncePhone, nonceDesktop)
++        val now = System.currentTimeMillis()
++        session.deadline = now + TIMEOUT_MS
++        LinkServer.extendPairing(session.conn, TIMEOUT_MS) { finish(ctx, session.token, TIMEOUT) }
+         session.words = words
+         val delay = synchronized(this) { (lastEnd + COOLDOWN_MS - System.currentTimeMillis()).coerceAtLeast(0) }
+         session.visibleFrom = System.currentTimeMillis() + delay
+@@ -344,7 +359,7 @@ object Pairing {
+     /** Test hook (debug provider): forget the rate window, the cool-down and the handshake counts. */
+     @Synchronized
+     fun resetRateLimit() {
+-        recent.clear()
++        recentByPeer.clear()
+         lastEnd = 0L
+         PairingGate.resetHandshakes()
+     }
+diff --git a/lawnchair/src/app/lawnchair/omalawn/link/PairingGate.kt b/lawnchair/src/app/lawnchair/omalawn/link/PairingGate.kt
+index 7ff0e398bc..ca39639147 100644
+--- a/lawnchair/src/app/lawnchair/omalawn/link/PairingGate.kt
++++ b/lawnchair/src/app/lawnchair/omalawn/link/PairingGate.kt
+@@ -5,6 +5,7 @@ import android.content.Context
+ import android.os.SystemClock
+ import android.provider.Settings
+ import com.android.launcher3.BuildConfig
++import java.net.Inet6Address
+ import java.net.InetAddress
+ import java.net.NetworkInterface
+ import java.util.concurrent.CopyOnWriteArrayList
+@@ -107,6 +108,17 @@ object PairingGate {
+     // -- handshake limit --------------------------------------------------------------------------
+ 
+     private val attempts = HashMap<String, ArrayDeque<Long>>() // address -> attempt times, oldest first
++    private const val MAX_ATTEMPT_KEYS = 512
++
++    /** Key for per-peer rate limits: IPv6 addresses on the same /64 LAN share one bucket. */
++    fun rateKey(a: InetAddress?): String {
++        if (a == null) return "?"
++        if (a is Inet6Address && !a.isLoopbackAddress) {
++            val b = a.address
++            if (b.size == 16) return (0 until 8).joinToString("") { "%02x".format(b[it]) } + "/64"
++        }
++        return a.hostAddress ?: "?"
++    }
+ 
+     /**
+      * A new connection from [a]: false when it is over the limit (close it without a handshake).
+@@ -114,20 +126,28 @@ object PairingGate {
+      */
+     fun admitHandshake(ctx: Context, a: InetAddress?): Boolean {
+         if (a != null && a.isLoopbackAddress && localAllowed(ctx)) return true
+-        val key = a?.hostAddress ?: "?"
++        val key = rateKey(a)
+         val now = SystemClock.elapsedRealtime()
+         synchronized(attempts) {
++            if (attempts.size > 256) {
++                val it = attempts.entries.iterator()
++                while (it.hasNext()) {
++                    val q = it.next().value
++                    while (q.isNotEmpty() && now - q.first() >= HANDSHAKE_WINDOW_MS) q.removeFirst()
++                    if (q.isEmpty()) it.remove()
++                }
++                if (attempts.size >= MAX_ATTEMPT_KEYS && key !in attempts) return false
++            }
+             val q = attempts.getOrPut(key) { ArrayDeque() }
+             while (q.isNotEmpty() && now - q.first() >= HANDSHAKE_WINDOW_MS) q.removeFirst()
+             if (q.size >= MAX_HANDSHAKES) return false
+             q.addLast(now)
+-            if (attempts.size > 256) attempts.entries.removeAll { it.value.isEmpty() } // bounded
+             return true
+         }
+     }
+ 
+     fun refund(a: InetAddress?) {
+-        val key = a?.hostAddress ?: "?"
++        val key = rateKey(a)
+         synchronized(attempts) { attempts[key]?.removeLastOrNull() }
+     }
+ 

@@ -18,7 +18,12 @@ TYPES = ("bool", "int", "float", "string")
 # for its long-press menu migration: it is in the generated catalog, but restoring an old value
 # re-runs the migration and reorders the menu. Never written, whatever --store/--type say.
 INTERNAL_PREFIXES = ("migration_src_", "launcher.", "EMPTY_DATABASE_CREATED")
-INTERNAL_KEYS = frozenset({"version", "legacy_popup_options_migrated"})
+INTERNAL_KEYS = frozenset({
+    "version",
+    "legacy_popup_options_migrated",
+    "pref_lawnchairMajorVersion",
+    "pref_hasOpenedSettings",
+})
 
 
 def is_internal(key: str) -> bool:
@@ -85,9 +90,15 @@ def _check_value(type_: str, value: str) -> None:
 
 # Lawnchair's gesture settings hold its kotlinx-serialized GestureHandlerConfig ({"type": ...});
 # a value it cannot decode silently turns the gesture off. homarSearch is ours (patch 0015).
-GESTURE_KEYS = frozenset({"double_tap_gesture_handler", "swipe_up_gesture_handler",
-                          "swipe_down_gesture_handler", "home_press_gesture_handler",
-                          "back_press_gesture_handler"})
+GESTURE_KEYS = frozenset({
+    "double_tap_gesture_handler",
+    "swipe_up_gesture_handler",
+    "swipe_down_gesture_handler",
+    "two_finger_swipe_up_gesture_handler",
+    "two_finger_swipe_down_gesture_handler",
+    "home_press_gesture_handler",
+    "back_press_gesture_handler",
+})
 GESTURE_TYPES = ("noOp", "sleep", "recents", "openNotificationdata", "openAppDrawer", "openAppSearch",
                  "homarSearch", "openSearch", "openAssistant", "openApp")
 
