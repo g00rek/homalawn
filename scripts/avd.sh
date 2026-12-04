@@ -8,9 +8,9 @@ avd="${HOMALAWN_AVD:-homalawn-test}"
 img="${HOMALAWN_AVD_IMAGE:-system-images;android-35;google_apis_playstore;x86_64}"
 case "${1:-}" in
   create) # avdmanager fails on this image (no devices.xml), so write the AVD by hand.
-          dir=~/.android/avd/$avd.avd; mkdir -p "$dir"
+          dir="$HOME/.android/avd/$avd.avd"; mkdir -p "$dir"
           sysdir="$(echo "$img" | sed 's|^system-images;||; s|;|/|g')"
-          printf 'avd.ini.encoding=UTF-8\npath=%s\npath.rel=avd/%s.avd\ntarget=android-35\n' "$dir" "$avd" > ~/.android/avd/$avd.ini
+          printf 'avd.ini.encoding=UTF-8\npath=%s\npath.rel=avd/%s.avd\ntarget=android-35\n' "$dir" "$avd" > "$HOME/.android/avd/$avd.ini"
           cat > "$dir/config.ini" <<CFG
 AvdId=$avd
 avd.ini.displayname=$avd
@@ -38,6 +38,14 @@ CFG
   start)  exec emulator -avd "$avd" -gpu host -no-boot-anim -memory 3072 -port 5560 ;;
   serial) echo emulator-5560 ;;
   wait)   adb -s emulator-5560 wait-for-device
-          until [ "$(adb -s emulator-5560 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do sleep 2; done ;;
+          tries=0
+          until [ "$(adb -s emulator-5560 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do
+            tries=$((tries + 1))
+            if [ "$tries" -ge 150 ]; then
+              echo "avd.sh: emulator-5560 did not finish booting within 300s" >&2
+              exit 1
+            fi
+            sleep 2
+          done ;;
   *) echo "usage: avd.sh create|start|wait|serial" >&2; exit 2 ;;
 esac

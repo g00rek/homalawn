@@ -44,7 +44,7 @@ base="$(grep -v '^[[:space:]]*#' "$root/patches/BASE" | awk 'NF {print $1; exit}
 [ -n "$base" ] || { echo "patches/BASE names no commit" >&2; exit 1; }
 build="$("$root/scripts/build-number.sh")"
 dirty=false
-[ -z "$(git -C "$root" status --porcelain -- patches scripts/build-lawnchair.sh scripts/build-number.sh)" ] || dirty=true
+[ -z "$(git -C "$root" status --porcelain -- patches scripts/build-lawnchair.sh scripts/build-number.sh scripts/signing.sh)" ] || dirty=true
 if $dry; then
   echo "Would build ${kinds[*]} as build $build of Lawnchair ${base:0:7}$($dirty && echo ' (dirty)' || true)." >&2
   exit 0
@@ -65,5 +65,6 @@ for k in "${kinds[@]}"; do rm -f build/outputs/apk/lawnWithQuickstepHomalawn/"$k
 ./gradlew --no-daemon -q "${tasks[@]}" \
   -Phomalawn.build="$build" -Phomalawn.base="${base:0:7}" -Phomalawn.dirty="$dirty" >&2
 for k in "${kinds[@]}"; do
-  ls -t build/outputs/apk/lawnWithQuickstepHomalawn/"$k"/*.apk | head -1 | sed "s|^|$root/lawnchair/|"
+  rel="$(ls -t build/outputs/apk/lawnWithQuickstepHomalawn/"$k"/*.apk | head -n 1)"
+  printf '%s/lawnchair/%s\n' "$root" "$rel"
 done

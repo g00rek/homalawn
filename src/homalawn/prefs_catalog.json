@@ -35,6 +35,10 @@
   "store": "datastore",
   "type": "string"
  },
+ "app_drawer_haptic_feedback": {
+  "store": "datastore",
+  "type": "bool"
+ },
  "auto_show_keyboard_in_drawer": {
   "store": "datastore",
   "type": "bool"
@@ -51,6 +55,10 @@
   "store": "datastore",
   "type": "string"
  },
+ "custom_folder_shape": {
+  "store": "datastore",
+  "type": "string"
+ },
  "custom_icon_shape": {
   "store": "datastore",
   "type": "string"
@@ -58,6 +66,10 @@
  "dark_status_bar": {
   "store": "datastore",
   "type": "bool"
+ },
+ "default_home_page": {
+  "store": "datastore",
+  "type": "int"
  },
  "device_search": {
   "store": "shared",
@@ -83,6 +95,10 @@
   "store": "datastore",
   "type": "int"
  },
+ "drawer_columns_unfolded": {
+  "store": "datastore",
+  "type": "int"
+ },
  "drawer_icon_label_size_factor": {
   "store": "datastore",
   "type": "float"
@@ -95,15 +111,15 @@
   "store": "datastore",
   "type": "float"
  },
+ "drawer_padding_top": {
+  "store": "datastore",
+  "type": "float"
+ },
  "drawer_themed_icons": {
   "store": "shared",
   "type": "bool"
  },
  "edit_home_screen_on_popup": {
-  "store": "datastore",
-  "type": "bool"
- },
- "enable_dot_pagination": {
   "store": "datastore",
   "type": "bool"
  },
@@ -119,6 +135,10 @@
   "store": "datastore",
   "type": "bool"
  },
+ "enable_global_prediction": {
+  "store": "datastore",
+  "type": "bool"
+ },
  "enable_label_dock": {
   "store": "datastore",
   "type": "bool"
@@ -127,11 +147,7 @@
   "store": "datastore",
   "type": "bool"
  },
- "enable_material_u_popup": {
-  "store": "datastore",
-  "type": "bool"
- },
- "enable_smart_hide": {
+ "enable_nightly_auto_updater": {
   "store": "datastore",
   "type": "bool"
  },
@@ -147,11 +163,15 @@
   "store": "datastore",
   "type": "bool"
  },
- "enable_smartspace_calendar_selection": {
+ "enable_smartspace_now_playing": {
   "store": "datastore",
   "type": "bool"
  },
- "enable_smartspace_now_playing": {
+ "enable_smartspace_onboarding": {
+  "store": "datastore",
+  "type": "bool"
+ },
+ "enable_smartspace_torch": {
   "store": "datastore",
   "type": "bool"
  },
@@ -178,6 +198,10 @@
  "folder_preview_background_opacity": {
   "store": "datastore",
   "type": "float"
+ },
+ "folder_shape": {
+  "store": "datastore",
+  "type": "string"
  },
  "force_widget_resize": {
   "store": "datastore",
@@ -227,6 +251,10 @@
   "store": "datastore",
   "type": "string"
  },
+ "hotseat_bg_corner_radius": {
+  "store": "datastore",
+  "type": "float"
+ },
  "hotseat_bottom_factor": {
   "store": "datastore",
   "type": "float"
@@ -239,13 +267,13 @@
   "store": "datastore",
   "type": "string"
  },
- "icon_swipe_gestures": {
-  "store": "datastore",
-  "type": "bool"
- },
  "launcher_popup_order": {
   "store": "datastore",
   "type": "string"
+ },
+ "lawnchair_prediction_use_weighted_usage": {
+  "store": "datastore",
+  "type": "bool"
  },
  "legacy_popup_options_migrated": {
   "store": "datastore",
@@ -299,11 +327,11 @@
   "store": "datastore",
   "type": "float"
  },
- "pref_add_icon_to_home": {
-  "store": "shared",
-  "type": "bool"
+ "prediction_mode": {
+  "store": "datastore",
+  "type": "string"
  },
- "pref_allapps_bulk_icon_loading": {
+ "pref_add_icon_to_home": {
   "store": "shared",
   "type": "bool"
  },
@@ -323,13 +351,13 @@
   "store": "shared",
   "type": "float"
  },
+ "pref_dockPages": {
+  "store": "shared",
+  "type": "int"
+ },
  "pref_drawerList": {
   "store": "shared",
   "type": "bool"
- },
- "pref_drawerListOrder": {
-  "store": "shared",
-  "type": "string"
  },
  "pref_drawerOpacity": {
   "store": "shared",
@@ -355,7 +383,19 @@
   "store": "shared",
   "type": "int"
  },
+ "pref_forceIconMonochrome": {
+  "store": "shared",
+  "type": "bool"
+ },
+ "pref_hasOpenedSettings": {
+  "store": "shared",
+  "type": "bool"
+ },
  "pref_hideFolderApps": {
+  "store": "shared",
+  "type": "bool"
+ },
+ "pref_hideVersionInfo": {
   "store": "shared",
   "type": "bool"
  },
@@ -387,9 +427,17 @@
   "store": "shared",
   "type": "int"
  },
+ "pref_hotseatColumnsUnfolded": {
+  "store": "shared",
+  "type": "int"
+ },
  "pref_hotseatQsbCornerRadius": {
   "store": "shared",
   "type": "float"
+ },
+ "pref_hotseatRows": {
+  "store": "shared",
+  "type": "int"
  },
  "pref_iconPackPackage": {
   "store": "shared",
@@ -407,13 +455,33 @@
   "store": "shared",
   "type": "string"
  },
+ "pref_lawnchairMajorVersion": {
+  "store": "shared",
+  "type": "int"
+ },
  "pref_lockedAsAction": {
+  "store": "shared",
+  "type": "bool"
+ },
+ "pref_motionEnabled": {
   "store": "shared",
   "type": "bool"
  },
  "pref_overrideWindowCornerRadius": {
   "store": "shared",
   "type": "bool"
+ },
+ "pref_panToMoveEnabled": {
+  "store": "shared",
+  "type": "bool"
+ },
+ "pref_panToMoveSensitivity": {
+  "store": "shared",
+  "type": "float"
+ },
+ "pref_pseudonymVersion": {
+  "store": "shared",
+  "type": "string"
  },
  "pref_recentActionOrder": {
   "store": "shared",
@@ -511,6 +579,10 @@
   "store": "shared",
   "type": "string"
  },
+ "pref_vibrationFeedbackLevel": {
+  "store": "shared",
+  "type": "int"
+ },
  "pref_wallpaperBlur": {
   "store": "shared",
   "type": "int"
@@ -563,10 +635,6 @@
   "store": "datastore",
   "type": "bool"
  },
- "show_hidden_apps_in_search": {
-  "store": "datastore",
-  "type": "bool"
- },
  "show_icon_labels_in_drawer": {
   "store": "datastore",
   "type": "bool"
@@ -598,6 +666,10 @@
  "show_top_shadow": {
   "store": "datastore",
   "type": "bool"
+ },
+ "sleep_mode": {
+  "store": "datastore",
+  "type": "string"
  },
  "smartspace_calendar": {
   "store": "datastore",
@@ -647,9 +719,13 @@
   "store": "shared",
   "type": "bool"
  },
- "tint_icon_pack_backgrounds": {
-  "store": "shared",
-  "type": "bool"
+ "two_finger_swipe_down_gesture_handler": {
+  "store": "datastore",
+  "type": "string"
+ },
+ "two_finger_swipe_up_gesture_handler": {
+  "store": "datastore",
+  "type": "string"
  },
  "two_line_all_apps": {
   "store": "datastore",
@@ -675,9 +751,29 @@
   "store": "datastore",
   "type": "string"
  },
+ "widget_padding_factor": {
+  "store": "datastore",
+  "type": "float"
+ },
  "widget_unlimited_size": {
   "store": "datastore",
   "type": "bool"
+ },
+ "work_profile_tab_background_color": {
+  "store": "datastore",
+  "type": "string"
+ },
+ "work_profile_tab_container_background": {
+  "store": "datastore",
+  "type": "bool"
+ },
+ "workspace_padding_horizontal": {
+  "store": "datastore",
+  "type": "float"
+ },
+ "workspace_padding_vertical": {
+  "store": "datastore",
+  "type": "float"
  },
  "workspace_text_color": {
   "store": "datastore",
