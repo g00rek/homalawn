@@ -832,3 +832,26 @@ def test_gallery_delete_removes_it():
     r = ops.gallery_delete(gated(FakeQueue(), t), "content://media/external/images/media/9")
     assert t.sent == [("call", "launcher.gallery_delete", {"uri": "content://media/external/images/media/9"})]
     assert r.text == "Removed content://media/external/images/media/9 from Pixel's gallery."
+
+
+# -- --via adb with a phone named takes only that phone (2026-12-02: it took the one adb device) ---
+def _peers(monkeypatch, **ids):
+    from homalawn.link import identity
+    from homalawn.link.identity import Peer
+    for i, (name, dev) in enumerate(ids.items()):
+        identity.save_peer(Peer(fp=f"{i:064x}", name=name, device_id=dev))
+
+
+def test_via_adb_with_a_named_phone_takes_the_device_with_its_id(monkeypatch):
+    _peers(monkeypatch, Goophone="goo-id", Testphone="test-id")
+    _adb_world(monkeypatch, {"goo-1": "goo-id", "test-1": "test-id"})
+    t = ops.Session(via="adb", phone="Testphone").transport()
+    assert t.serial == "test-1"
+
+
+def test_via_adb_with_a_named_phone_not_on_adb_never_takes_another(monkeypatch):
+    _peers(monkeypatch, Goophone="goo-id", Testphone="test-id")
+    _adb_world(monkeypatch, {"goo-1": "goo-id"})
+    with pytest.raises(ops.OpError) as e:
+        ops.Session(via="adb", phone="Testphone").transport()
+    assert str(e.value).startswith("Testphone is not on adb from this computer")

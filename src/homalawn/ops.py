@@ -336,7 +336,7 @@ def _choose(s: Session) -> Transport:
     - a named adb device (--serial / HOMALAWN_SERIAL) without --via: adb to it, never the link;
     - otherwise the paired link (the phone named by --phone / HOMALAWN_PHONE; with several paired
       phones one must be named), else adb (the configured serial or the one attached device);
-    - `--via` forces either. Falling back from a paired link says why, through `notify`; a phone
+    - `--via` forces either; `--via adb` with a phone named takes only the adb device with that phone's id. Falling back from a paired link says why, through `notify`; a phone
       named with --phone never falls back to adb (adb might be another device)."""
     from .link import identity
     via = s.via
@@ -360,6 +360,8 @@ def _choose(s: Session) -> Transport:
                 return t
             if via == "link" or named:
                 raise OpError(why)
+    if via == "adb" and not explicit and (named := _named_phone(s)):
+        return _adb_of(_peer_named(named))
     serial = explicit or cfg.serial
     if not serial:
         devs = _adb_devices()
@@ -370,6 +372,23 @@ def _choose(s: Session) -> Transport:
     if why:
         s.notify(f"{why}. Using adb ({serial}) instead.")
     return AdbTransport(serial)
+
+
+def _adb_of(peer) -> Transport:
+    """The adb device that is this paired phone (the same device id), never another one: with
+    --via adb and a phone named, the one device on adb may well be a different phone."""
+    want = peer.device_id
+    if want:
+        for serial in _adb_devices():
+            cand = AdbTransport(serial)
+            try:
+                if cand.device_id() == want:
+                    return cand
+            except (TransportError, AdbError):
+                continue
+    raise OpError(f"{peer.name} is not on adb from this computer" + ("" if want else " (its id is not known yet; "
+                  "let it connect over the link once)") + ": connect it with `homalawn connect` (wireless "
+                  "debugging), or drop --via adb.")
 
 
 # -- shared write machinery ----------------------------------------------------------------------
