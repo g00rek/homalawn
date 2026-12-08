@@ -244,7 +244,7 @@ def test_cli_actions_send_the_right_request(run_cli, args, method, params):
     phone.handlers[method] = lambda p: ({"package": p.get("package")} if "package" in p else {}, None)
     r = run(*args)
     assert r.exit_code == 0, r.output
-    assert phone.log[-1][1:3] == (method, params)
+    assert [e[1:3] for e in phone.log if e[1] != "screen.tree"][-1] == (method, params)
 
 
 def test_cli_bad_point_is_one_line_and_sends_nothing(run_cli):
@@ -427,3 +427,118 @@ def test_cli_actions_confirm_in_one_line(run_cli, args, line):
     phone.handlers[f"screen.{args[0].replace('-', '_')}"] = lambda p: ({"package": p.get("package")}, None)
     r = run(*args)
     assert r.exit_code == 0 and r.output.strip().splitlines()[-1] == line, r.output
+
+
+# -- settling: reads never show the screen from before the last action --------------------------
+def _tree(label, y=800, package="com.example"):
+    return {"package": package, "nodes": [
+        {"id": "n0", "class": "Button", "text": label, "bounds": [0, y - 50, 1080, y + 50], "click": True,
+         "depth": 0}]}
+
+
+@pytest.fixture
+def screen_session(linked):
+    from homalawn import ops
+    t, _, phone = linked
+    s = ops.Session()
+    s.transport = lambda: t
+    return s, phone
+
+
+def _trees(phone, *trees):
+    """screen.tree answers these in turn, then the last one for ever."""
+    seq = list(trees)
+    phone.handlers["screen.tree"] = lambda p: (seq.pop(0) if len(seq) > 1 else seq[0], None)
+
+
+def test_tree_waits_until_two_reads_agree(screen_session):
+    from homalawn import ops
+    s, phone = screen_session
+    _trees(phone, _tree("A", y=4161), _tree("A", y=2000), _tree("B"), _tree("B"))
+    r = ops.screen_tree(s)
+    assert '"B"' in r.text and not r.notes
+    assert sum(1 for e in phone.log if e[1] == "screen.tree") == 4
+
+
+def test_tree_that_never_settles_says_so(screen_session):
+    from homalawn import ops
+    s, phone = screen_session
+    n = [0]
+
+    def moving(p):
+        n[0] += 1
+        return _tree("A", y=100 + n[0]), None
+    phone.handlers["screen.tree"] = moving
+    r = ops.screen_tree(s)
+    assert r.notes == [ops.NOTE_UNSETTLED]
+
+
+def test_empty_tree_is_not_settled(screen_session):
+    from homalawn import ops
+    s, phone = screen_session
+    _trees(phone, {"package": "x", "nodes": []}, {"package": "x", "nodes": []}, _tree("B"), _tree("B"))
+    assert '"B"' in ops.screen_tree(s).text
+
+
+def test_action_waits_for_the_screen_to_change_and_returns_it(screen_session):
+    """The tap's app reacts late: the first reads still show the old screen (TikTok, 2026-12-03)."""
+    from homalawn import ops
+    s, phone = screen_session
+    _trees(phone, _tree("Feed"), _tree("Feed"))
+    ops.screen_tree(s)
+    phone.handlers["screen.tap"] = lambda p: ({}, None)
+    _trees(phone, _tree("Feed"), _tree("Feed"), _tree("Feed"), _tree("Profile"), _tree("Profile"))
+    r = ops.screen_tap(s, {"node": "n0"})
+    lines = r.text.splitlines()
+    assert lines[0] == "Tapped n0." and lines[1] == "Screen now:" and '"Profile"' in r.text and not r.notes
+
+
+def test_action_that_changes_nothing_ends_after_the_grace_time(screen_session):
+    from homalawn import ops
+    s, phone = screen_session
+    _trees(phone, _tree("Same"))
+    ops.screen_tree(s)
+    phone.handlers["screen.tap"] = lambda p: ({}, None)
+    start = ops._now()
+    r = ops.screen_tap(s, {"x": 1, "y": 1})
+    assert '"Same"' in r.text and not r.notes
+    assert ops.SETTLE_GRACE_S <= ops._now() - start < ops.SETTLE_MAX_S
+
+
+def test_action_whose_screen_cannot_be_read_keeps_its_one_line(screen_session):
+    from homalawn import ops
+    s, phone = screen_session
+    phone.handlers["screen.key"] = lambda p: ({}, None)
+
+    def locked(p):
+        raise ProviderError("no_window: no window to read", code="no_window")
+    phone.handlers["screen.tree"] = locked
+    r = ops.screen_key(s, "home")
+    assert r.text == "Pressed Home." and r.notes == [ops.NOTE_UNREAD.format(why="no window to read")]
+
+
+def test_action_keeps_reading_while_the_app_has_no_window_yet(screen_session):
+    from homalawn import ops
+    s, phone = screen_session
+    phone.handlers["screen.tap"] = lambda p: ({}, None)
+    seq = [None, None, _tree("App"), _tree("App")]
+
+    def opening(p):
+        x = seq.pop(0) if len(seq) > 1 else seq[0]
+        if x is None:
+            raise ProviderError("no_window: no window to read", code="no_window")
+        return x, None
+    phone.handlers["screen.tree"] = opening
+    r = ops.screen_tap(s, {"x": 1, "y": 1})
+    assert '"App"' in r.text and not r.notes
+
+
+def test_shot_waits_for_the_screen_to_settle_first(screen_session):
+    from homalawn import ops
+    s, phone = screen_session
+    _trees(phone, _tree("A"), _tree("B"), _tree("B"))
+    phone.handlers["screen.shot"] = lambda p: ({"width": 1080, "height": 2400}, PNG)
+    r = ops.screen_shot(s)
+    assert r.data == PNG and not r.notes
+    methods = [e[1] for e in phone.log]
+    assert methods.index("screen.shot") > max(i for i, m in enumerate(methods) if m == "screen.tree")

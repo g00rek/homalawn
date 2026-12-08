@@ -66,6 +66,7 @@ class Session:
     queue: QueueClient | None = None      # the service's queue; the real one when None and a caller is set
     _t: Transport | None = field(default=None, init=False, repr=False)
     _open: int = field(default=0, init=False, repr=False)   # >0 inside `ungated()`
+    _screen_sig: tuple | None = field(default=None, init=False, repr=False)  # the screen last read (`_settle`)
 
     def transport(self) -> Transport:
         if self._t is None:
@@ -93,6 +94,7 @@ class Session:
         return Launcher(self.transport())
 
     def reset(self) -> None:
+        self._screen_sig = None
         t, self._t = self._t, None
         if t is not None and hasattr(t, "close"):
             t.close()
@@ -1233,8 +1235,8 @@ def share(s: Session, path: str, package: str, text: str | None = None, chunk: i
                               f"{SHARE_KINDS[mime.split('/')[0]]}, so nothing was shared.", code=e.code)
             raise
     out = _run(s, go)
-    return Result(f"Opened {package}'s share screen with {p.name} on {t.label}.",
-                  data={"uri": out.get("uri")} if isinstance(out, dict) else None)
+    return _acted(s, f"Opened {package}'s share screen with {p.name} on {t.label}.",
+                  {"uri": out.get("uri")} if isinstance(out, dict) else None)
 
 
 def snapshot_restore(s: Session, name: str, force: bool = False) -> Result:
@@ -1591,14 +1593,17 @@ _SCREEN_WRITES = frozenset({"screen.tap", "screen.long_press", "screen.swipe", "
                             "screen.launch"})
 
 
-def _screen(s: Session, method: str, params: dict | None = None):
+def _screen(s: Session, method: str, params: dict | None = None, settle: bool = False):
     """One screen.* call; 'screen control is off' and bad arguments become one line. An action
-    (tap, type, key, ...) first says through `notify` which phone it acts on."""
+    (tap, type, key, ...) first says through `notify` which phone it acts on. `settle` (screen.tree
+    only) reads until the screen stops changing and returns (tree, settled)."""
     from . import screen as screen_mod
     t = s.transport()
     if method in _SCREEN_WRITES:
         s.notify(s.target())
     try:
+        if settle:
+            return _settle(s, t, after_action=False)
         return t.call(method, params or {})
     except ProviderError as e:
         if e.code == screen_mod.SCREEN_OFF:
@@ -1612,6 +1617,76 @@ def _screen(s: Session, method: str, params: dict | None = None):
         raise OpError(str(e))
     except TransportError as e:
         raise OpError(f"{t.name} failed: {e}", transport=True)
+
+
+# After an action the phone's apps take a moment to react, and an app's screen keeps moving while it
+# animates: a tree or a screenshot read right away can still show the screen from before the action
+# (2026-12-03: two taps from such a stale read posted a TikTok film). So every action waits until the
+# screen has settled and returns the settled tree, and every read waits for it too.
+SETTLE_FIRST_S = 0.35   # the least an action waits before the first read
+SETTLE_POLL_S = 0.25    # between reads
+SETTLE_GRACE_S = 1.2    # how long an action waits for the screen to change from the last tree read
+SETTLE_MAX_S = 5.0      # then it gives up and says the screen is still changing
+NOTE_UNSETTLED = ("The screen was still changing when this was read; read it again (screen_tree) before "
+                  "tapping by position.")
+NOTE_UNREAD = "The screen could not be read after this ({why}); do not tap by position until screen_tree reads it."
+_sleep = time.sleep
+_now = time.monotonic
+
+
+def _tree_sig(tree: Any) -> tuple | None:
+    """What a tree shows, for comparing two reads; None for a tree with nothing in it."""
+    nodes = tree.get("nodes") if isinstance(tree, dict) else None
+    if not nodes:
+        return None
+    return (tree.get("package"),
+            tuple((n.get("class"), n.get("text"), n.get("desc"), tuple(n.get("bounds") or ()), n.get("checked"),
+                   n.get("focus")) for n in nodes))
+
+
+def _settle(s: Session, t: Transport, after_action: bool) -> tuple[Any, bool]:
+    """Read the tree until two reads in a row show the same, non-empty screen: (tree, settled). After
+    an action the screen must also have changed from the tree last read before it, or the grace time
+    passed (an action that changes nothing). Gives up after SETTLE_MAX_S with the last read."""
+    start = _now()
+    before = s._screen_sig if after_action else None
+    if after_action:
+        _sleep(SETTLE_FIRST_S)
+    tree, prev = None, None
+    while True:
+        try:
+            tree = t.call("screen.tree", {})
+        except ProviderError as e:   # no window while an app opens or closes: keep reading, up to the limit
+            if e.code != "no_window" or _now() - start >= SETTLE_MAX_S:
+                raise
+            tree = None
+        sig = _tree_sig(tree)
+        waited = _now() - start
+        if sig is not None and sig == prev and (before is None or sig != before or waited >= SETTLE_GRACE_S):
+            s._screen_sig = sig
+            return tree, True
+        if waited >= SETTLE_MAX_S and tree is not None:
+            s._screen_sig = sig
+            return tree, False
+        prev = sig
+        _sleep(SETTLE_POLL_S)
+
+
+def _acted(s: Session, done: str, data: Any = None) -> Result:
+    """An action's result: what was done, then the screen once it has settled (fresh node ids). A
+    screen that cannot be read after the action (screen locked, an old phone) leaves just the line."""
+    from . import screen as screen_mod
+    t = s._t or s.transport()   # the action already went through the queue
+    try:
+        tree, settled = _settle(s, t, after_action=True)
+    except ProviderError as e:
+        s._screen_sig = None
+        return Result(done, [NOTE_UNREAD.format(why=str(e).split(": ", 1)[-1])], data=data)
+    except (NotSupported, TransportError):
+        s._screen_sig = None
+        return Result(done, data=data)
+    lines = [done, "Screen now:", *screen_mod.format_tree(tree)]
+    return Result(_lines(lines), [] if settled else [NOTE_UNSETTLED], data=data)
 
 
 def _screen_args(fn, *args):
@@ -1634,8 +1709,8 @@ def screen_status(s: Session) -> Result:
 
 def screen_tree(s: Session) -> Result:
     from . import screen as screen_mod
-    tree = _screen(s, "screen.tree")
-    return Result(_lines(screen_mod.format_tree(tree)), data=tree)
+    tree, settled = _screen(s, "screen.tree", settle=True)
+    return Result(_lines(screen_mod.format_tree(tree)), [] if settled else [NOTE_UNSETTLED], data=tree)
 
 
 def _where(p: dict) -> str:
@@ -1644,24 +1719,24 @@ def _where(p: dict) -> str:
 
 
 def screen_tap(s: Session, point: dict) -> Result:
-    return Result(f"Tapped {_where(point)}.", data=_screen(s, "screen.tap", dict(point)))
+    return _acted(s, f"Tapped {_where(point)}.", _screen(s, "screen.tap", dict(point)))
 
 
 def screen_long_press(s: Session, point: dict, ms: int | None = None) -> Result:
     p = dict(point)
     if ms is not None:
         p["ms"] = ms
-    return Result(f"Long-pressed {_where(point)}.", data=_screen(s, "screen.long_press", p))
+    return _acted(s, f"Long-pressed {_where(point)}.", _screen(s, "screen.long_press", p))
 
 
 def screen_swipe(s: Session, params: dict) -> Result:
     data = _screen(s, "screen.swipe", dict(params))
-    return Result(f"Swiped from {params['x1']},{params['y1']} to {params['x2']},{params['y2']}.", data=data)
+    return _acted(s, f"Swiped from {params['x1']},{params['y1']} to {params['x2']},{params['y2']}.", data)
 
 
 def screen_type(s: Session, text: str, node: str | None = None) -> Result:
     data = _screen(s, "screen.type", {"text": text, **({"node": node} if node else {})})
-    return Result(f"Typed {_plural(len(text), 'character', 'characters')}.", data=data)
+    return _acted(s, f"Typed {_plural(len(text), 'character', 'characters')}.", data)
 
 
 _KEY_WORDS = {"quick_settings": "Quick settings"}
@@ -1670,17 +1745,24 @@ _KEY_WORDS = {"quick_settings": "Quick settings"}
 def screen_key(s: Session, name: str) -> Result:
     from . import screen as screen_mod
     key = _screen_args(screen_mod.parse_key, name)
-    return Result(f"Pressed {_KEY_WORDS.get(key, key.capitalize())}.", data=_screen(s, "screen.key", {"name": key}))
+    return _acted(s, f"Pressed {_KEY_WORDS.get(key, key.capitalize())}.", _screen(s, "screen.key", {"name": key}))
 
 
 def screen_launch(s: Session, package: str) -> Result:
     r = _screen(s, "screen.launch", {"package": package})
-    return Result(f"Opened {r.get('package', package)}.", data=r)
+    return _acted(s, f"Opened {r.get('package', package)}.", r)
 
 
 def screen_shot(s: Session) -> Result:
+    """A screenshot once the screen has settled (see `_settle`), so it never shows the screen from
+    before the last action. A screen whose tree cannot be read is shot as it is."""
     from . import screen as screen_mod
     t = s.transport()
+    settled = True
+    try:
+        _, settled = _settle(s, t, after_action=False)
+    except (ProviderError, NotSupported, TransportError):
+        pass
     try:
         data = screen_mod.shot(t)
     except NotSupported as e:
@@ -1689,4 +1771,4 @@ def screen_shot(s: Session) -> Result:
         raise OpError(str(e), code=e.code)
     except TransportError as e:
         raise OpError(f"{t.name} failed: {e}", transport=True)
-    return Result("", data=data)
+    return Result("", [] if settled else [NOTE_UNSETTLED], data=data)

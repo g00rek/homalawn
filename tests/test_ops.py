@@ -632,7 +632,9 @@ class FakeShareT(FakeT):
         return {"path": f"/data/user/0/app.homalawn/files/omalawn/{params['name']}", "received": len(self.got)}, None
 
     def call(self, method, params=None):
-        from homalawn.transport import ProviderError
+        from homalawn.transport import NotSupported, ProviderError
+        if method == "screen.tree":   # the settled screen after the share: not what these tests look at
+            raise NotSupported("no screen control in this fake")
         self.sent.append(("call", method, params))
         if self.old:
             raise ProviderError(f"unknown method {method}", code="unknown_method")

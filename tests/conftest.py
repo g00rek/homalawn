@@ -29,6 +29,11 @@ def _own_config(request, tmp_path, monkeypatch):
             monkeypatch.delenv(k, raising=False)
         from homalawn import agentid
         monkeypatch.setattr(agentid, "_claude_pid", lambda: None)   # nor the `claude` process running the tests
+        # screen settling (ops._settle) waits on a fake clock, so screen tests do not sleep
+        from homalawn import ops
+        clock = [0.0]
+        monkeypatch.setattr(ops, "_now", lambda: clock[0])
+        monkeypatch.setattr(ops, "_sleep", lambda sec: clock.__setitem__(0, clock[0] + sec))
         monkeypatch.setenv("HOMALAWN_SOCKET", str(tmp_path / "no-service.sock"))
         monkeypatch.setenv("HOMALAWN_CONFIG", str(tmp_path / "own-config" / "config.toml"))
         monkeypatch.setenv("HOMALAWN_DATA", str(tmp_path / "own-data"))
