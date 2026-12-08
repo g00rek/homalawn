@@ -4,6 +4,14 @@ All notable changes to Homa Lawn. The format follows [Keep a Changelog](https://
 and the desktop tool uses [Semantic Versioning](https://semver.org/). The phone app's releases are
 numbered by build (`build-<N>`); each desktop release names the phone build it was made with.
 
+## Unreleased
+
+### Desktop tool
+
+- **Screen reads are never stale.** Every screen action waits until the phone's screen stops
+  changing and returns it with fresh ids; `screen tree` and `screen shot` wait the same way. Before,
+  a read right after a tap could still show the screen from before it.
+
 ## 0.2.0
 
 ### Phone app

@@ -98,7 +98,9 @@ signed with your own key never gets the release offered: Android would refuse it
 ### Screen control (any app)
 
 These need **Screen control** switched on on the phone (Homa Lawn's settings › Permissions) and the
-link. Ids such as `n12` come from `screen tree` and are valid until the next `screen tree`.
+link. Ids such as `n12` come from `screen tree` and are valid until the next read of the screen. Every
+action (`tap`, `key`, `launch`, ...) waits until the screen stops changing and prints it with fresh ids;
+`screen tree` and `screen shot` wait the same way, so they never show the screen from before an action.
 Points are in screen pixels.
 
 | Command | Example |

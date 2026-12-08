@@ -37,7 +37,7 @@ Homa Lawn controls the user's Android phone: its home screen (the Homa Lawn app)
 - The phone is shared with other sessions. After phone_select, call phone_claim before a task on the phone and phone_release when you are done. On phone_busy (another session holds the phone) call phone_claim: it waits in line and says who holds it. Never work around a busy phone.
 - Read before you change: phone_status, phone_layout, phone_apps, phone_widgets. After a change, phone_screenshot and look.
 - Every home-screen change is saved to History first; phone_undo reverts the newest one. Tell the user every line about removed items or the home app. Never phone_layout_apply a layout you did not build from a fresh phone_layout.
-- Screen control: screen_tree → act → screen_tree again (or screen_shot) to verify, every step. Node ids (n12) are valid only until the next screen_tree; stale_node means read again.
+- Screen control: screen_tree → act → check, every step. Each action waits until the screen settles and returns it ("Screen now:") with fresh node ids; use those, never ids or points from before the action. Node ids (n12) are valid only until the next screen read; stale_node means read again.
 - Stop and tell the user, do not work around: screen_off (screen control is off: the user turns it on in Homa Lawn's settings › Permissions › Screen control), pin_mismatch, pairing_closed, pairing_open (the phone shows a pairing request; only a person answers it), anything asking for a password, payment, install or permission.
 - These taps are the user's, on any phone they use; never make them yourself, ask them, then verify: Accept, Allow, Install, Buy, pairing or permission buttons, password or payment entry, and Create (or its "Always allow" box) on Android's "create widget and allow access" dialog.
 - Screens are numbered by position as the phone shows them (0 = the first page); each also carries its `id`. The top row of the page with id 0 holds the search/date bar, wherever that page is. A widget that needs setup (clock-type ones) shows it in phone_layout's state; finish its setup screen yourself with screen_* (follow the recipe).
@@ -401,7 +401,7 @@ def build_server(session: ops.Session) -> MCPServer:
 
     @tool(RO)
     def screen_tree() -> str:
-        """What is on the screen now: an indented list of items with their ids (n12) and centre points; ids last until the next screen_tree."""  # noqa: E501
+        """What is on the screen now, once it has stopped changing: an indented list of items with their ids (n12) and centre points; ids last until the next screen read (an action also reads it)."""  # noqa: E501
         return run(lambda _: ops.screen_tree(session))
 
     @tool(W)
