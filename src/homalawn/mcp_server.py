@@ -376,6 +376,16 @@ def build_server(session: ops.Session) -> MCPServer:
         return run(lambda _: ops.share(session, file, package, text=text))
 
     @tool(SAVE)
+    def phone_gallery_put(file: Annotated[str, Field(description="picture or video file on this computer")]) -> str:
+        """Save a picture or video from this computer in the phone's gallery (Pictures/Homa Lawn or Movies/Homa Lawn) without opening any app, e.g. a cover to pick inside an app. Returns the name the gallery gave it and its uri for phone_gallery_delete. Needs Homa Lawn's link to the phone (not adb)."""  # noqa: E501
+        return run(lambda _: ops.gallery_put(session, file))
+
+    @tool(W)
+    def phone_gallery_delete(uri: Annotated[str, Field(description="the uri phone_gallery_put returned")]) -> str:
+        """Remove a picture or video that phone_gallery_put saved in the phone's gallery (only Homa Lawn's own)."""
+        return run(lambda _: ops.gallery_delete(session, uri))
+
+    @tool(SAVE)
     def phone_snapshot_save(name: Annotated[str | None, Field(description="name for the snapshot (default: "
                                                                           "manual-<date>-<time>)")] = None) -> str:
         """Save the phone's current home screen under a name (it shows in History), to restore later."""

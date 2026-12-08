@@ -774,3 +774,61 @@ def test_share_no_app_names_package(tmp_path):
     with pytest.raises(ops.OpError, match="com.instagram.android") as e:
         ops.share(gated(FakeQueue(), t), str(clip), "com.instagram.android")
     assert e.value.code == "no_app"
+
+
+# -- the phone's gallery (patch 0041) -------------------------------------------------------------
+class FakeGalleryT(FakeShareT):
+    def call(self, method, params=None):
+        if method == "launcher.gallery_put" and params != {"check": True} and not self.old and self.error is None:
+            self.sent.append(("call", method, params))
+            return {"uri": "content://media/external/images/media/9", "name": "cover (1).jpg",
+                    "folder": "Pictures/Homa Lawn"}
+        return super().call(method, params)
+
+
+def test_gallery_put_stages_then_saves_and_names_what_the_gallery_gave(tmp_path):
+    pic = tmp_path / "cover.jpg"
+    pic.write_bytes(b"\xff\xd8\xff\xe0jpeg")
+    t, q = FakeGalleryT(), FakeQueue()
+    r = ops.gallery_put(gated(q, t), str(pic))
+    check, (_, method, params) = t.sent
+    assert check == ("call", "launcher.gallery_put", {"check": True})   # asked before any bytes go
+    assert bytes(t.got) == pic.read_bytes()
+    assert method == "launcher.gallery_put" and params == {"path": params["path"], "mime": "image/jpeg",
+                                                            "name": "cover.jpg"}
+    assert r.text == ("Saved cover (1).jpg in Pictures/Homa Lawn on Pixel "
+                      "(content://media/external/images/media/9).")
+    assert r.data["name"] == "cover (1).jpg" and r.data["uri"].endswith("/9")
+    assert q.calls and q.calls[0][0] == "touch"   # a phone action: it reserves the phone
+
+
+def test_gallery_put_on_an_old_phone_copies_nothing(tmp_path):
+    pic = tmp_path / "a.png"
+    pic.write_bytes(b"x")
+    t = FakeGalleryT(old=True)
+    with pytest.raises(ops.OpError) as e:
+        ops.gallery_put(gated(FakeQueue(), t), str(pic))
+    assert "too old to put files in its gallery" in str(e.value) and t.pieces == []
+
+
+def test_gallery_put_refuses_what_is_not_a_picture_or_video(tmp_path):
+    doc = tmp_path / "notes.txt"
+    doc.write_text("x")
+    with pytest.raises(ops.OpError) as e:
+        ops.gallery_put(gated(FakeQueue(), FakeGalleryT()), str(doc))
+    assert "cannot be put in the gallery" in str(e.value)
+
+
+def test_gallery_delete_refuses_what_homa_lawn_did_not_make():
+    from homalawn.transport import ProviderError
+    t = FakeGalleryT(error=ProviderError("not_ours: no", code="not_ours"))
+    with pytest.raises(ops.OpError) as e:
+        ops.gallery_delete(gated(FakeQueue(), t), "content://media/external/images/media/1")
+    assert "not a picture or video Homa Lawn put in the gallery" in str(e.value)
+
+
+def test_gallery_delete_removes_it():
+    t = FakeGalleryT()
+    r = ops.gallery_delete(gated(FakeQueue(), t), "content://media/external/images/media/9")
+    assert t.sent == [("call", "launcher.gallery_delete", {"uri": "content://media/external/images/media/9"})]
+    assert r.text == "Removed content://media/external/images/media/9 from Pixel's gallery."

@@ -1203,19 +1203,9 @@ def share(s: Session, path: str, package: str, text: str | None = None, chunk: i
     phone; the phone puts it in the gallery as Homa Lawn's own entry under the file's name and hands
     it to the app. `text` goes along as the shared text. The phone is asked first whether it can
     share, so an old build copies nothing. Sharing is link-only: over adb nothing is sent."""
-    p = Path(path).expanduser()
-    if not p.is_file():
-        raise OpError(f"{path} is not a file.")
-    mime = mimetypes.guess_type(p.name)[0]
-    if not mime or mime.split("/")[0] not in SHARE_KINDS:
-        raise OpError(f"{p.name} is not a video or a picture, so it cannot be shared (Homa Lawn shares video and "
-                      "image files, known by their extension).")
-    t = s.transport()
-    if t.name != "link":
-        raise OpError(f"Sharing needs Homa Lawn's link to {t.label}, which does not answer now; check the phone "
-                      "is on the same network and try again.")
-    ext = p.suffix.lower() if re.fullmatch(r"\.[a-z0-9]{1,10}", p.suffix.lower()) else ""
-    name = f"share-{uuid.uuid4().hex[:16]}{ext}"
+    p, mime = _media_file(path, "shared")
+    t = _link_for(s, "Sharing")
+    name = _staged_name(p)
     params = {"mime": mime, "package": package, "name": p.name}
     if text is not None:
         params["text"] = text
@@ -1227,9 +1217,8 @@ def share(s: Session, path: str, package: str, text: str | None = None, chunk: i
                                       (lambda: _gate(s, t)) if s.caller is not None else (lambda: None))
             return t.call("launcher.share", {"path": staged, **params})
         except ProviderError as e:
-            if e.code == "unknown_method":
-                raise OpError(f"Homa Lawn on {t.label} is too old to share files; update it (`homalawn update`).",
-                              code=e.code)
+            if old := _too_old(t, e, "share files"):
+                raise old
             if e.code == "no_app":
                 raise OpError(f"{package} is not on {t.label} or does not take a shared "
                               f"{SHARE_KINDS[mime.split('/')[0]]}, so nothing was shared.", code=e.code)
@@ -1237,6 +1226,77 @@ def share(s: Session, path: str, package: str, text: str | None = None, chunk: i
     out = _run(s, go)
     return _acted(s, f"Opened {package}'s share screen with {p.name} on {t.label}.",
                   {"uri": out.get("uri")} if isinstance(out, dict) else None)
+
+
+def _media_file(path: str, done: str) -> tuple[Path, str]:
+    """A video or picture on this computer and its type, known by the extension."""
+    p = Path(path).expanduser()
+    if not p.is_file():
+        raise OpError(f"{path} is not a file.")
+    mime = mimetypes.guess_type(p.name)[0]
+    if not mime or mime.split("/")[0] not in SHARE_KINDS:
+        raise OpError(f"{p.name} is not a video or a picture, so it cannot be {done} (Homa Lawn takes video and "
+                      "image files, known by their extension).")
+    return p, mime
+
+
+def _link_for(s: Session, what: str) -> Transport:
+    t = s.transport()
+    if t.name != "link":
+        raise OpError(f"{what} needs Homa Lawn's link to {t.label}, which does not answer now; check the phone "
+                      "is on the same network and try again.")
+    return t
+
+
+def _staged_name(p: Path) -> str:
+    ext = p.suffix.lower() if re.fullmatch(r"\.[a-z0-9]{1,10}", p.suffix.lower()) else ""
+    return f"share-{uuid.uuid4().hex[:16]}{ext}"
+
+
+def _too_old(t: Transport, e: ProviderError, what: str) -> OpError | None:
+    if e.code == "unknown_method":
+        return OpError(f"Homa Lawn on {t.label} is too old to {what}; update it (`homalawn update`).", code=e.code)
+    return None
+
+
+def gallery_put(s: Session, path: str, chunk: int = SHARE_CHUNK) -> Result:
+    """Put a picture or video from this computer into the phone's gallery, opening no app (patch
+    0041, `launcher.gallery_put`): sent in pieces like a share, saved as Homa Lawn's own entry in
+    Pictures/Homa Lawn or Movies/Homa Lawn under the file's name. Answers the name the gallery gave
+    it and its uri, which `gallery_delete` takes. Link-only."""
+    p, mime = _media_file(path, "put in the gallery")
+    t = _link_for(s, "Putting a file in the gallery")
+    name = _staged_name(p)
+
+    def go():
+        try:
+            t.call("launcher.gallery_put", {"check": True})
+            staged = _stage_in_pieces(t, name, p, chunk,
+                                      (lambda: _gate(s, t)) if s.caller is not None else (lambda: None))
+            return t.call("launcher.gallery_put", {"path": staged, "mime": mime, "name": p.name})
+        except ProviderError as e:
+            raise _too_old(t, e, "put files in its gallery") or e
+    out = _run(s, go)
+    return Result(f"Saved {out['name']} in {out['folder']} on {t.label} ({out['uri']}).",
+                  data={"name": out["name"], "folder": out["folder"], "uri": out["uri"]})
+
+
+def gallery_delete(s: Session, uri: str) -> Result:
+    """Remove a gallery entry Homa Lawn made (`launcher.gallery_delete`); the phone refuses any other."""
+    t = _link_for(s, "Removing a file from the gallery")
+
+    def go():
+        try:
+            return t.call("launcher.gallery_delete", {"uri": uri})
+        except ProviderError as e:
+            if e.code == "not_ours":
+                raise OpError(f"{uri} is not a picture or video Homa Lawn put in the gallery; nothing was removed.",
+                              code=e.code)
+            if e.code == "not_found":
+                raise OpError(f"{t.label}'s gallery has no {uri} (already removed?).", code=e.code)
+            raise _too_old(t, e, "remove files from its gallery") or e
+    _run(s, go)
+    return Result(f"Removed {uri} from {t.label}'s gallery.", data={"uri": uri})
 
 
 def snapshot_restore(s: Session, name: str, force: bool = False) -> Result:

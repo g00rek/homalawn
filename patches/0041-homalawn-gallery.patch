@@ -1,0 +1,182 @@
+From 6546f51a27372ebae324d9074eb5091e8beca61f Mon Sep 17 00:00:00 2001
+From: g00rek <76205606+g00rek@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 18:40:57 +0100
+Subject: [PATCH] Homa Lawn: put a picture or video in the phone's gallery and
+ remove it again (patch 0041)
+
+launcher.gallery_put {path, mime, name} puts a file staged with launcher.share_chunk into the
+gallery as Homa Lawn's own entry (Pictures/Homa Lawn or Movies/Homa Lawn) without opening any app,
+and answers the name the gallery gave it. launcher.gallery_delete {uri} removes one entry Homa Lawn
+made and refuses any other (not_ours).
+---
+ .../src/app/lawnchair/omalawn/Gallery.kt      | 75 +++++++++++++++++++
+ .../app/lawnchair/omalawn/OmalawnCommands.kt  |  4 +
+ lawnchair/src/app/lawnchair/omalawn/Share.kt  | 10 +--
+ .../app/lawnchair/omalawn/link/LinkServer.kt  |  2 +
+ 4 files changed, 86 insertions(+), 5 deletions(-)
+ create mode 100644 lawnchair/src/app/lawnchair/omalawn/Gallery.kt
+
+diff --git a/lawnchair/src/app/lawnchair/omalawn/Gallery.kt b/lawnchair/src/app/lawnchair/omalawn/Gallery.kt
+new file mode 100644
+index 0000000000..b428cd6c77
+--- /dev/null
++++ b/lawnchair/src/app/lawnchair/omalawn/Gallery.kt
+@@ -0,0 +1,75 @@
++package app.lawnchair.omalawn
++
++import android.content.ContentUris
++import android.content.Context
++import android.net.Uri
++import android.os.Build
++import android.provider.MediaStore
++import app.lawnchair.omalawn.link.LinkServer
++import org.json.JSONObject
++
++/**
++ * The phone's gallery from the computer, opening no app (patch 0041).
++ *
++ * `launcher.gallery_put {path, mime, name}`: a picture or video staged like a share (with
++ * `launcher.share_chunk`, in Homa Lawn's private folder) goes into the gallery as Homa Lawn's own
++ * entry (pictures in Pictures/Homa Lawn, videos in Movies/Homa Lawn) named [name], cleaned; the
++ * staged copy is deleted. Answers `{uri, name, folder}`: `name` is the name the gallery gave it
++ * (Android adds " (1)" when the folder already holds one of that name). `{check: true}` answers
++ * `{ok: true}`, so a computer learns before sending any bytes whether the phone can do it.
++ *
++ * `launcher.gallery_delete {uri}`: removes one gallery entry Homa Lawn made; any other entry is
++ * refused with `not_ours`, one that is gone answers `not_found`. Answers `{deleted: true}`.
++ */
++object Gallery {
++    const val NOT_OURS = "not_ours"
++    const val NOT_FOUND = "not_found"
++
++    private fun checkSupported() {
++        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
++            throw OmalawnError("unsupported", "unsupported: the gallery needs Android 10 or newer")
++        }
++    }
++
++    fun put(ctx: Context, params: JSONObject): JSONObject {
++        checkSupported()
++        if (params.optBoolean("check")) return JSONObject().put("ok", true)
++        val mime = Share.string(params, "mime").lowercase()
++        val file = Share.staged(ctx, Share.string(params, "path"))
++            ?: throw OmalawnError(LinkServer.BAD_PATH, "${LinkServer.BAD_PATH}: put a file staged with launcher.share_chunk")
++        try {
++            val display = Share.displayName(if (params.isNull("name")) null else params.get("name").toString(), file.name)
++            val (collection, folder) = when {
++                mime.startsWith("image/") -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI to "Pictures/${Share.FOLDER}"
++                mime.startsWith("video/") -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI to "Movies/${Share.FOLDER}"
++                else -> throw OmalawnError(Share.BAD_TYPE, "${Share.BAD_TYPE}: only image/* and video/* go into the gallery, not $mime")
++            }
++            val uri = Share.insert(ctx, file, collection, folder, mime, display)
++            val given = ctx.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)
++                ?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: display
++            return JSONObject().put("uri", uri.toString()).put("name", given).put("folder", folder)
++        } finally {
++            file.delete()
++        }
++    }
++
++    fun delete(ctx: Context, params: JSONObject): JSONObject {
++        checkSupported()
++        val uri = Uri.parse(Share.string(params, "uri"))
++        val id = runCatching { ContentUris.parseId(uri) }.getOrDefault(-1L)
++        if (uri.scheme != "content" || uri.authority != MediaStore.AUTHORITY || id < 0) {
++            throw OmalawnError(NOT_OURS, "$NOT_OURS: $uri is not a gallery entry Homa Lawn made")
++        }
++        val resolver = ctx.contentResolver
++        val owner = resolver.query(uri, arrayOf(MediaStore.MediaColumns.OWNER_PACKAGE_NAME), null, null, null)
++            ?.use { c -> if (c.moveToFirst()) (c.getString(0) ?: "") else null }
++            ?: throw OmalawnError(NOT_FOUND, "$NOT_FOUND: the gallery has no $uri (already deleted?)")
++        if (owner != ctx.packageName) {
++            throw OmalawnError(NOT_OURS, "$NOT_OURS: $uri is not a gallery entry Homa Lawn made")
++        }
++        if (resolver.delete(uri, null, null) != 1) {
++            throw OmalawnError(NOT_FOUND, "$NOT_FOUND: the gallery has no $uri (already deleted?)")
++        }
++        return JSONObject().put("deleted", true)
++    }
++}
+diff --git a/lawnchair/src/app/lawnchair/omalawn/OmalawnCommands.kt b/lawnchair/src/app/lawnchair/omalawn/OmalawnCommands.kt
+index 1271e13e76..87be55ec61 100644
+--- a/lawnchair/src/app/lawnchair/omalawn/OmalawnCommands.kt
++++ b/lawnchair/src/app/lawnchair/omalawn/OmalawnCommands.kt
+@@ -72,6 +72,8 @@ object OmalawnCommands {
+         "launcher.look_put", // copies over the pictures a local show of the same computer reads (patch 0031)
+         "launcher.nova_convert",
+         "launcher.share",
++        "launcher.gallery_put", // patch 0041
++        "launcher.gallery_delete",
+     )
+     private const val LOCK_WAIT_S = 90L
+     private val lock = ReentrantLock(true)
+@@ -138,6 +140,8 @@ object OmalawnCommands {
+             "launcher.request_media_permission" -> MediaPermission.request(ctx)
+             "launcher.share" -> Share.share(ctx, params) // patch 0039: a file into an app's share screen
+             "launcher.share_chunk" -> Share.chunk(ctx, params) // patch 0039: the file in pieces
++            "launcher.gallery_put" -> Gallery.put(ctx, params) // patch 0041: a staged file into the gallery
++            "launcher.gallery_delete" -> Gallery.delete(ctx, params) // patch 0041: one of Homa Lawn's own entries
+             "launcher.app_info" -> OmalawnUpdate.appInfo(ctx)
+             "launcher.update_status" -> OmalawnUpdate.status(ctx)
+             "launcher.device_profile" -> DeviceGeometry.read(ctx) // patch 0021
+diff --git a/lawnchair/src/app/lawnchair/omalawn/Share.kt b/lawnchair/src/app/lawnchair/omalawn/Share.kt
+index b10c37771c..3145879f12 100644
+--- a/lawnchair/src/app/lawnchair/omalawn/Share.kt
++++ b/lawnchair/src/app/lawnchair/omalawn/Share.kt
+@@ -33,7 +33,7 @@ object Share {
+     const val BAD_TYPE = "bad_type"
+     const val SHARE_FAILED = "share_failed"
+     const val BAD_OFFSET = "bad_offset"
+-    private const val FOLDER = "Homa Lawn"
++    internal const val FOLDER = "Homa Lawn"
+     private const val PART_PREFIX = "share-"
+     private const val MAX_CHUNK = 8 shl 20
+     private const val MAX_TOTAL = 2L shl 30 // 2 GiB cap per shared file
+@@ -161,14 +161,14 @@ object Share {
+     }
+ 
+     /** The computer's file name without folders or control characters, at most 120 characters. */
+-    private fun displayName(name: String?, fallback: String): String {
++    internal fun displayName(name: String?, fallback: String): String {
+         val clean = name.orEmpty().substringAfterLast('/').substringAfterLast('\\')
+             .filter { it >= ' ' && it != '\u007f' }.trim().trimStart('.').take(120)
+         return clean.ifEmpty { fallback }
+     }
+ 
+     /** The file at [path] when it is one Homa Lawn staged (directly in its private folder). */
+-    private fun staged(ctx: Context, path: String): File? = try {
++    internal fun staged(ctx: Context, path: String): File? = try {
+         File(path).canonicalFile.takeIf {
+             it.parentFile == OmalawnCommands.privateDir(ctx).canonicalFile && it.isFile
+         }
+@@ -177,7 +177,7 @@ object Share {
+     }
+ 
+     /** Copies [file] into [collection] as Homa Lawn's own entry, pending until the copy is whole. */
+-    private fun insert(ctx: Context, file: File, collection: Uri, folder: String, mime: String, display: String): Uri {
++    internal fun insert(ctx: Context, file: File, collection: Uri, folder: String, mime: String, display: String): Uri {
+         val resolver = ctx.contentResolver
+         val values = ContentValues().apply {
+             put(MediaStore.MediaColumns.DISPLAY_NAME, display)
+@@ -199,7 +199,7 @@ object Share {
+         return uri
+     }
+ 
+-    private fun string(params: JSONObject, key: String): String =
++    internal fun string(params: JSONObject, key: String): String =
+         params.optString(key).takeIf { !params.isNull(key) && it.isNotEmpty() }
+             ?: throw OmalawnError(LinkServer.BAD_PARAMS, "${LinkServer.BAD_PARAMS}: $key required")
+ }
+diff --git a/lawnchair/src/app/lawnchair/omalawn/link/LinkServer.kt b/lawnchair/src/app/lawnchair/omalawn/link/LinkServer.kt
+index 5bdcb3d0b0..a1997e29dc 100644
+--- a/lawnchair/src/app/lawnchair/omalawn/link/LinkServer.kt
++++ b/lawnchair/src/app/lawnchair/omalawn/link/LinkServer.kt
+@@ -102,6 +102,8 @@ object LinkServer {
+         "launcher.request_media_permission" to Spec(emptySet()),
+         "launcher.share" to Spec(setOf("path", "mime", "package", "text", "name", "check")), // patch 0039, see Share
+         "launcher.share_chunk" to Spec(setOf("name", "offset"), Kind.BLOB_IN), // patch 0039: at most 8 MiB a piece
++        "launcher.gallery_put" to Spec(setOf("path", "mime", "name", "check")), // patch 0041, see Gallery
++        "launcher.gallery_delete" to Spec(setOf("uri")),
+         // app updates (patch 0005): the APK in chunks of at most 8 MiB, see OmalawnUpdate
+         "launcher.update_offer" to Spec(setOf("name", "sha256", "size", "offset"), Kind.UPDATE),
+         "launcher.app_info" to Spec(emptySet()),

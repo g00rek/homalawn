@@ -126,6 +126,8 @@ An agent session reserves a phone for a task; the commands you type yourself are
 | `release` | Give back every phone this session holds so the next session can use it. |
 | `queue` | Show who is using each phone and who is waiting. |
 | `share FILE --app PACKAGE [--text TEXT]` | `homalawn share ~/Videos/clip.mp4 --app com.instagram.android`: put a video or picture into the phone's gallery and open that app's share screen with it, over the Homa Lawn link (not adb). Needs phone build 364 or newer (patch 0039). |
+| `gallery put FILE` | `homalawn gallery put ~/cover.jpg`: save a picture or video in the phone's gallery (Pictures/Homa Lawn or Movies/Homa Lawn) without opening any app; prints the name it got and its uri. Needs phone build 372 or newer (patch 0041). |
+| `gallery delete URI` | `homalawn gallery delete content://media/external/images/media/42`: remove a picture or video `gallery put` saved (only Homa Lawn's own). |
 | `install APK` | `homalawn install app-debug.apk`: install a test app over the phone's own adb connection; without adb for that phone it says to run `connect`. |
 
 ### Desktop and agents

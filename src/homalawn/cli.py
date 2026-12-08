@@ -774,6 +774,24 @@ def share_cmd(file: Path = typer.Argument(..., dir_okay=False, help="video or pi
     _show(_do(ops.share, str(file), app_, text=text))
 
 
+gallery_app = typer.Typer(help="The phone's gallery: put a picture or video there from this computer, opening no "
+                                "app, and remove it again (over the Homa Lawn link).", no_args_is_help=True)
+app.add_typer(gallery_app, name="gallery")
+
+
+@gallery_app.command("put")
+def gallery_put(file: Path = typer.Argument(..., dir_okay=False, help="picture or video to put in the gallery")):
+    """Save a picture or video in the phone's gallery (Pictures/Homa Lawn or Movies/Homa Lawn); prints the
+    name it got and its uri, which `gallery delete` takes."""
+    _show(_do(ops.gallery_put, str(file)))
+
+
+@gallery_app.command("delete")
+def gallery_delete(uri: str = typer.Argument(..., metavar="URI", help="the uri `gallery put` printed")):
+    """Remove a picture or video Homa Lawn put in the gallery."""
+    _show(_do(ops.gallery_delete, uri))
+
+
 @app.command()
 def release():
     """Give back every phone this session holds when your task is done, so the next session can use it."""

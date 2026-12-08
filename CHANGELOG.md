@@ -6,6 +6,13 @@ numbered by build (`build-<N>`); each desktop release names the phone build it w
 
 ## Unreleased
 
+### Phone app
+
+- **The gallery from the computer** (patch 0041). `homalawn gallery put FILE` and MCP
+  `phone_gallery_put` save a picture or video in the phone's gallery without opening any app, for
+  example a cover to pick inside an app; `gallery delete` / `phone_gallery_delete` remove it again
+  (only what Homa Lawn saved).
+
 ### Desktop tool
 
 - **Screen reads are never stale.** Every screen action waits until the phone's screen stops

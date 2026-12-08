@@ -65,6 +65,8 @@ the one you mean. `HOMALAWN_PHONE` and `HOMALAWN_SERIAL` work as for the command
 | `phone_snapshot_save` / `phone_snapshot_restore` | save the home screen under a name / restore a point in History |
 | `phone_claim` / `phone_release` / `phone_queue` | reserve the phone for this session (waits in line) / give back every phone it holds / who holds each phone and who waits |
 | `phone_share` | put a video or picture into an app's share screen on the phone |
+| `phone_gallery_put` | save a picture or video in the phone's gallery, opening no app (for example a cover to pick in an app) |
+| `phone_gallery_delete` | remove a picture or video `phone_gallery_put` saved |
 | `phone_install` | install an APK on the phone over adb (for testing apps) |
 | `phone_undo` | undo the last change on this phone; repeat to go further back |
 | `screen_status` | is screen control on? |
@@ -114,6 +116,15 @@ Sharing goes over Homa Lawn's link only: over adb it says the link does not answ
 It needs phone build 364 or newer (patch 0039), Homa Lawn set as the default home app, and the phone
 unlocked; an older app says it is too old and nothing is copied. If the app is not on the phone or
 takes no such file, it says so.
+
+## Putting a picture in the gallery
+
+`phone_gallery_put` (`homalawn gallery put FILE`) saves a picture or video from this computer in the
+phone's gallery (Pictures/Homa Lawn or Movies/Homa Lawn) and opens no app, for example a cover an
+app then picks from the gallery. It answers the name the gallery gave the file (Android adds " (1)"
+when the folder already has one of that name) and its uri. `phone_gallery_delete`
+(`homalawn gallery delete URI`) removes it again; it removes only what Homa Lawn saved. Link only,
+like sharing; needs phone build 372 or newer (patch 0041).
 
 ## Installing a test app
 
