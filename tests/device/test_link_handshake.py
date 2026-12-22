@@ -414,7 +414,7 @@ def test_layout_export_blob_matches_adb_export(ids, tmp_path):
     finally:
         c.close()
     out = provider("layout_export")
-    name = re.search(r'"path":"[^"]*?(export-\d+\.db)"', out).group(1)
+    name = re.search(r'"path":"[^"]*?(export-[0-9a-f-]+\.db)"', out).group(1)
     rel = f"files/omalawn/{name}"
     adb_bytes = run_as("cat", rel, text=False)
     run_as("rm", "-f", rel)
@@ -490,11 +490,11 @@ def test_concurrent_exports_all_succeed(ids):
     assert "export-" not in run_as("ls", "files/omalawn")
 
 
-def test_foreground_service_is_connected_device(ids):
+def test_link_service_runs_quietly(ids):
+    # patch 0020: the link runs as a plain started service, without a status notification
     dump = adb("shell", "dumpsys", "activity", "services", PKG)
     assert "app.lawnchair.omalawn.link.LinkService" in dump
-    assert "isForeground=true" in dump
-    assert "types=0x00000010" in dump  # FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+    assert "isForeground=true" not in dump
 
 
 SOAK = int(os.environ.get("HOMALAWN_LINK_SOAK_S", "0"))

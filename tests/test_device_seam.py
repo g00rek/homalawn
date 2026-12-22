@@ -800,13 +800,16 @@ def _cli(*args, input_=None, timeout=60, unset=()):
                           input=input_, timeout=timeout, env=env)
 
 
-def _start_pair(*extra):
-    """`homalawn pair 127.0.0.1:47100` in the background; returns (process, words)."""
+def _start_pair(*extra, answer="y"):
+    """`homalawn pair 127.0.0.1:47100` in the background; returns (process, words). `answer` is
+    typed in advance at the computer's "same four words?" question."""
     import subprocess
     import sys
     p = subprocess.Popen([sys.executable, "-m", "homalawn.cli", "pair", f"127.0.0.1:{LINK}", "--name",
-                          "homalawn-test-desk", *extra], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                         text=True, env=os.environ.copy())
+                          "homalawn-test-desk", *extra], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT, text=True, env=os.environ.copy())
+    p.stdin.write(answer + "\n")
+    p.stdin.flush()
     lines = []
     while line := p.stdout.readline():  # readline, not iteration: no read-ahead lost to communicate()
         lines.append(line)
@@ -991,8 +994,10 @@ def _start_pair_waiting(*extra):
     import sys
     import threading
     p = subprocess.Popen([sys.executable, "-m", "homalawn.cli", "pair", f"127.0.0.1:{LINK}", "--name",
-                          "homalawn-test-desk", *extra], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                         text=True, env=os.environ.copy())
+                          "homalawn-test-desk", *extra], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT, text=True, env=os.environ.copy())
+    p.stdin.write(answer + "\n")
+    p.stdin.flush()
     lines = []
     threading.Thread(target=lambda: [lines.append(l) for l in iter(p.stdout.readline, "")], daemon=True).start()
     return p, lines
