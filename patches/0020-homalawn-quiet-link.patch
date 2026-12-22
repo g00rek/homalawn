@@ -1,4 +1,4 @@
-From 3b07251b5967bca19905355663e1eb2f89f7af60 Mon Sep 17 00:00:00 2001
+From 01e04e77ca2cb9e0d44667b12a5d691d4a34b6fc Mon Sep 17 00:00:00 2001
 From: homar <homar@local>
 Date: Sat, 17 Oct 2026 14:23:04 +0200
 Subject: [PATCH] homalawn quiet link: no status notification, no foreground
@@ -47,7 +47,7 @@ and with them the debug_refuse_foreground hook. debug_link_state reports what Li
  create mode 100644 lawnchair/src/app/lawnchair/omalawn/link/LinkAsks.kt
 
 diff --git a/lawnchair/AndroidManifest.xml b/lawnchair/AndroidManifest.xml
-index 41cafb5088..9629b3c253 100644
+index aa52001f54..dd2f093c35 100644
 --- a/lawnchair/AndroidManifest.xml
 +++ b/lawnchair/AndroidManifest.xml
 @@ -23,9 +23,7 @@
@@ -61,7 +61,7 @@ index 41cafb5088..9629b3c253 100644
      <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
      <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
      <!-- the pairing confirmation screen hides other apps' overlays while it shows (12+) -->
-@@ -220,8 +218,7 @@
+@@ -224,8 +222,7 @@
  
          <service
              android:name="app.lawnchair.omalawn.link.LinkService"
@@ -100,13 +100,13 @@ index 315c8cc12f..8651aeb789 100644
      <string name="homar_wallpapers_label">Wallpaper from Omarchy</string>
      <string name="homar_wallpapers_description">Pick this phone\'s wallpapers from your computer\'s theme</string>
 diff --git a/lawnchair/src/app/lawnchair/LawnchairApp.kt b/lawnchair/src/app/lawnchair/LawnchairApp.kt
-index b8d00cceff..ef3b09ac35 100644
+index 44413c19de..cbea7f0bd7 100644
 --- a/lawnchair/src/app/lawnchair/LawnchairApp.kt
 +++ b/lawnchair/src/app/lawnchair/LawnchairApp.kt
-@@ -88,9 +88,9 @@ class LawnchairApp : LauncherApplication() {
-         // Framework crash workaround on Android 15 and below, see DecorReattachGuard.
+@@ -93,9 +93,9 @@ class LawnchairApp : LauncherApplication() {
          DecorReattachGuard.install(this)
          scheduleBaselineProfileInstall()
+         if (isMainProcess) LawnchairBackup.finishPendingRestore(this)
 -        // Homa Lawn link: main process only (the :bugReport process runs this too). Android may
 -        // refuse the start while the launcher is in the background; LawnchairLauncher.onResume,
 -        // the boot receiver and START_STICKY cover that.
@@ -117,10 +117,10 @@ index b8d00cceff..ef3b09ac35 100644
      }
  
 diff --git a/lawnchair/src/app/lawnchair/LawnchairLauncher.kt b/lawnchair/src/app/lawnchair/LawnchairLauncher.kt
-index 4d4fa2b9b4..70f36dc061 100644
+index ffe068c9e3..9b418bc20d 100644
 --- a/lawnchair/src/app/lawnchair/LawnchairLauncher.kt
 +++ b/lawnchair/src/app/lawnchair/LawnchairLauncher.kt
-@@ -484,9 +484,11 @@ class LawnchairLauncher : QuickstepLauncher() {
+@@ -486,9 +486,11 @@ class LawnchairLauncher : QuickstepLauncher() {
          omalawnHomeAsked = false
          val askingHome = app.lawnchair.omalawn.HomeRole.maybeAsk(this, explicitHome)
          // visible, so Android always allows the start; a no-op when the link already runs. Then

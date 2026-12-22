@@ -1,4 +1,4 @@
-From d0cc02e1cc13bbcb99d604150d5fe3ed366d4dd3 Mon Sep 17 00:00:00 2001
+From 0f973298ac7d7cbb4ca6ec2021cfff1caea5fd84 Mon Sep 17 00:00:00 2001
 From: homar <homar@local>
 Date: Sun, 18 Oct 2026 09:38:29 +0200
 Subject: [PATCH] homalawn no lawnchair name: no Lawnchair announcements, Homa
@@ -96,10 +96,10 @@ index 8651aeb789..9b821a2b21 100644
 +    <string name="homalawn_about_licences">Open-source licences</string>
  </resources>
 diff --git a/lawnchair/src/app/lawnchair/backup/LawnchairBackup.kt b/lawnchair/src/app/lawnchair/backup/LawnchairBackup.kt
-index 2862a87c26..07ef9c85ed 100644
+index 4a5766ca48..774392ae79 100644
 --- a/lawnchair/src/app/lawnchair/backup/LawnchairBackup.kt
 +++ b/lawnchair/src/app/lawnchair/backup/LawnchairBackup.kt
-@@ -128,8 +128,9 @@ class LawnchairBackup(
+@@ -165,8 +165,9 @@ class LawnchairBackup(
              INCLUDE_WALLPAPER to R.string.backup_content_wallpaper,
          )
  

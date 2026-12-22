@@ -5,8 +5,8 @@ app's identity and version, the patch policy, the patches, changing and rebasing
 
 The phone app is upstream Lawnchair with the patches in `patches/` applied in order. `lawnchair/` is
 a clone of upstream (gitignored); `scripts/build-lawnchair.sh` resets it to the upstream commit
-named by the first word of `patches/BASE` (now Lawnchair 16-dev `c4fe52d`, the nightly
-CI_5537-c4fe52d of 2026-11-11), applies every patch and builds Homa Lawn's APKs:
+named by the first word of `patches/BASE` (now Lawnchair 16-dev `7405417`, the nightly
+CI_6025-7405417 of 2026-12-21), applies every patch and builds Homa Lawn's APKs:
 
 - the **release** build `app.homalawn`, what phones run: not debuggable, shrunk by R8, signed with
   a release key (see [Signing](#signing));
@@ -190,6 +190,13 @@ there (without it the drawer stayed open on an empty page).
 The move from `59396cd` to `c4fe52d` (27 upstream commits, 2026-11-12) conflicted only in
 `LawnchairApp.onCreate` (patches 0003 and 0020: the link start now comes after upstream's new
 DecorReattachGuard and baseline-profile install); everything else merged and built unchanged.
+
+The move from `c4fe52d` to `7405417` (75 upstream commits, 2026-12-22) conflicted only in
+`LawnchairApp.onCreate` again (patches 0003 and 0020): upstream now applies a pending backup
+restore around `super.onCreate()` (`LawnchairBackup.applyPendingRestore` / `finishPendingRestore`);
+the link start stays last, after `finishPendingRestore`. Upstream's "always use the default home
+page" caches the page in `Workspace.mDefaultPage`; our page reorder (patch 0028) sets it through
+`setDefaultPage`, which updates the cache. The device tests failed the same set before and after.
 
 Thanks to the patch policy most of the code is in our own folder and a rebase mostly touches the
 hooks.

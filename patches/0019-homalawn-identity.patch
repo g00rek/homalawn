@@ -1,4 +1,4 @@
-From cfdf32acd78c0d3a66c10be50e2e337032fbe716 Mon Sep 17 00:00:00 2001
+From 89dca246b9b4aeed61f0c860da5ba0d4e3d04869 Mon Sep 17 00:00:00 2001
 From: homar <homar@local>
 Date: Fri, 16 Oct 2026 19:59:40 +0200
 Subject: [PATCH] homalawn identity: app.homalawn, our release key, a growing
@@ -11,7 +11,7 @@ Subject: [PATCH] homalawn identity: app.homalawn, our release key, a growing
  create mode 100644 homalawn.gradle
 
 diff --git a/build.gradle b/build.gradle
-index b8840a3d7a..7cf5e773d1 100644
+index 3d8382f60c..03696f30eb 100644
 --- a/build.gradle
 +++ b/build.gradle
 @@ -539,3 +539,6 @@ licensee {

@@ -1,4 +1,4 @@
-From f87955999b2c600d4ac78cd3b3fcabd7b582458a Mon Sep 17 00:00:00 2001
+From 28fb9d6dc64a766f23c1706e01b71735b595f234 Mon Sep 17 00:00:00 2001
 From: omalawn <omalawn@local>
 Date: Tue, 13 Oct 2026 23:00:00 +0200
 Subject: [PATCH] omalawn home role: ask to be the default home app on first
@@ -12,7 +12,7 @@ Subject: [PATCH] omalawn home role: ask to be the default home app on first
  create mode 100644 lawnchair/src/app/lawnchair/omalawn/HomeRole.kt
 
 diff --git a/lawnchair/src/app/lawnchair/LawnchairLauncher.kt b/lawnchair/src/app/lawnchair/LawnchairLauncher.kt
-index 41533fb5aa..bab4dc1b2a 100644
+index f4d6b7a2dd..85b2bbee04 100644
 --- a/lawnchair/src/app/lawnchair/LawnchairLauncher.kt
 +++ b/lawnchair/src/app/lawnchair/LawnchairLauncher.kt
 @@ -154,12 +154,16 @@ class LawnchairLauncher : QuickstepLauncher() {
@@ -32,7 +32,7 @@ index 41533fb5aa..bab4dc1b2a 100644
  
          prefs.launcherTheme.subscribeChanges(this, ::updateTheme)
          prefs.feedProvider.subscribeChanges(this, defaultOverlay::reconnect)
-@@ -262,6 +266,7 @@ class LawnchairLauncher : QuickstepLauncher() {
+@@ -264,6 +268,7 @@ class LawnchairLauncher : QuickstepLauncher() {
          }
  
          super.onNewIntent(intent)
@@ -40,7 +40,7 @@ index 41533fb5aa..bab4dc1b2a 100644
      }
  
      override fun collectStateHandlers(out: MutableList<StateHandler<LauncherState>>) {
-@@ -472,9 +477,14 @@ class LawnchairLauncher : QuickstepLauncher() {
+@@ -474,9 +479,14 @@ class LawnchairLauncher : QuickstepLauncher() {
          restartIfPending()
          refreshPredictionContainersFromModel()
          app.lawnchair.omalawn.link.PairingGate.launcherResumed(true) // the home screen takes pair requests

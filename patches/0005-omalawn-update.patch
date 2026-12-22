@@ -1,4 +1,4 @@
-From f551f24aa5fd59a4771239c3ea60a3a74f25b5ad Mon Sep 17 00:00:00 2001
+From 1f0edd7c50a1c0e89310f1274118fd0339b9e350 Mon Sep 17 00:00:00 2001
 From: omalawn <omalawn@local>
 Date: Tue, 13 Oct 2026 14:22:03 +0200
 Subject: [PATCH] omalawn update: app updates over the link, like Flux
@@ -41,7 +41,7 @@ tap finds it allowed.
  create mode 100644 lawnchair/src/app/lawnchair/omalawn/OmalawnUpdate.kt
 
 diff --git a/lawnchair/AndroidManifest.xml b/lawnchair/AndroidManifest.xml
-index c423901c5f..377564a999 100644
+index af91c98165..4bf145d8d9 100644
 --- a/lawnchair/AndroidManifest.xml
 +++ b/lawnchair/AndroidManifest.xml
 @@ -30,6 +30,8 @@
@@ -53,7 +53,7 @@ index c423901c5f..377564a999 100644
      <uses-permission android:name="com.google.android.apps.nexuslauncher.permission.QSB" />
      <uses-permission android:name="com.kieronquinn.app.smartspacer.permission.ACCESS_SMARTSPACER"/>
      <uses-permission android:name="android.permission.READ_CONTACTS" />
-@@ -172,6 +174,25 @@
+@@ -176,6 +178,25 @@
                  android:resource="@xml/provider_paths" />
          </provider>
  

@@ -1,4 +1,4 @@
-From d861200492af93d89b59410736a1c1025f1e28fe Mon Sep 17 00:00:00 2001
+From f3c10789b6f802adadad65b768d39b4a625366da Mon Sep 17 00:00:00 2001
 From: omalawn <omalawn@local>
 Date: Tue, 13 Oct 2026 20:31:51 +0200
 Subject: [PATCH] omalawn silent update: install itself without a tap (Android
@@ -41,7 +41,7 @@ abandons this app's sessions.
  4 files changed, 283 insertions(+), 16 deletions(-)
 
 diff --git a/lawnchair/AndroidManifest.xml b/lawnchair/AndroidManifest.xml
-index 377564a999..a31ea9d064 100644
+index 4bf145d8d9..1996d45810 100644
 --- a/lawnchair/AndroidManifest.xml
 +++ b/lawnchair/AndroidManifest.xml
 @@ -32,6 +32,8 @@
@@ -53,7 +53,7 @@ index 377564a999..a31ea9d064 100644
      <uses-permission android:name="com.google.android.apps.nexuslauncher.permission.QSB" />
      <uses-permission android:name="com.kieronquinn.app.smartspacer.permission.ACCESS_SMARTSPACER"/>
      <uses-permission android:name="android.permission.READ_CONTACTS" />
-@@ -185,6 +187,11 @@
+@@ -189,6 +191,11 @@
                  android:resource="@xml/omalawn_update_paths" />
          </provider>
  

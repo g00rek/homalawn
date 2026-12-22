@@ -1,4 +1,4 @@
-From 0733ddaad46cab62bd9990ceb235d95f8f1fa45d Mon Sep 17 00:00:00 2001
+From c82c28a13beba55f8f958c646f3f71f9fefbab78 Mon Sep 17 00:00:00 2001
 From: omalawn <omalawn@local>
 Date: Mon, 5 Oct 2026 14:45:13 +0200
 Subject: [PATCH] omalawn screen: read and operate the screen over the link
@@ -29,10 +29,10 @@ whose tap opens the system prompt; Android 13+ answers not_grantable.
  create mode 100644 lawnchair/src/app/lawnchair/omalawn/screen/ScreenCommands.kt
 
 diff --git a/lawnchair/AndroidManifest.xml b/lawnchair/AndroidManifest.xml
-index 8317c106cc..c423901c5f 100644
+index 59ae1f80d2..af91c98165 100644
 --- a/lawnchair/AndroidManifest.xml
 +++ b/lawnchair/AndroidManifest.xml
-@@ -182,6 +182,15 @@
+@@ -186,6 +186,15 @@
              android:exported="false"
              android:foregroundServiceType="connectedDevice" />
  
@@ -49,10 +49,10 @@ index 8317c106cc..c423901c5f 100644
          <receiver
              android:name="app.lawnchair.omalawn.link.BootReceiver"
 diff --git a/lawnchair/res/values/strings.xml b/lawnchair/res/values/strings.xml
-index da40cfb980..d55e05be45 100644
+index 274ecfb8ea..1498ac4108 100644
 --- a/lawnchair/res/values/strings.xml
 +++ b/lawnchair/res/values/strings.xml
-@@ -161,6 +161,9 @@
+@@ -166,6 +166,9 @@
      <string name="my_folder_label">My folder</string>
      <string name="sort_active_items_action">Sort active items</string>
  

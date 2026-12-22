@@ -1,4 +1,4 @@
-From ce801c564ce3ce2c0e44f382dc0e4ad7eb0f06ce Mon Sep 17 00:00:00 2001
+From a2ff866bb14b4638e69c50f446c709b1cf0ceeed Mon Sep 17 00:00:00 2001
 From: homar <homar@local>
 Date: Wed, 14 Oct 2026 23:46:59 +0200
 Subject: [PATCH] homar label gap: a setting for the space between icon and
@@ -113,7 +113,7 @@ index 0000000000..5fedc5f740
 +    }
 +}
 diff --git a/src/com/android/launcher3/DeviceProfile.java b/src/com/android/launcher3/DeviceProfile.java
-index 4e22812b41..8cbf59f827 100644
+index a3054c7add..daf0c0b081 100644
 --- a/src/com/android/launcher3/DeviceProfile.java
 +++ b/src/com/android/launcher3/DeviceProfile.java
 @@ -93,6 +93,7 @@ import app.lawnchair.DeviceProfileOverrides;
@@ -134,7 +134,7 @@ index 4e22812b41..8cbf59f827 100644
      }
  
      private int getNormalizedFolderChildDrawablePaddingPx(int textHeight) {
-@@ -1356,6 +1358,9 @@ public class DeviceProfile {
+@@ -1361,6 +1363,9 @@ public class DeviceProfile {
                  cellHeightPx -= (iconDrawablePaddingPx - cellPaddingY);
                  iconDrawablePaddingPx = cellPaddingY;
              }

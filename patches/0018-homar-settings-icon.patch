@@ -1,4 +1,4 @@
-From 40dbbf68c63993bf621cfd3fb097c91452145a0a Mon Sep 17 00:00:00 2001
+From 9986785400fbd3532aecd285118c85a2f32d351a Mon Sep 17 00:00:00 2001
 From: homar <homar@local>
 Date: Fri, 16 Oct 2026 10:18:12 +0200
 Subject: [PATCH] homar settings icon: a "Homa Lawn" icon in the app drawer
@@ -26,10 +26,10 @@ the desktop editor gets no icon for the hidden home entry either.
  create mode 100644 lawnchair/src/app/lawnchair/omalawn/SettingsIcon.kt
 
 diff --git a/lawnchair/AndroidManifest.xml b/lawnchair/AndroidManifest.xml
-index a31ea9d064..41cafb5088 100644
+index 1996d45810..aa52001f54 100644
 --- a/lawnchair/AndroidManifest.xml
 +++ b/lawnchair/AndroidManifest.xml
-@@ -94,6 +94,19 @@
+@@ -98,6 +98,19 @@
              </intent-filter>
          </activity>
  

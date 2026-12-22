@@ -8,6 +8,10 @@ numbered by build (`build-<N>`); each desktop release names the phone build it w
 
 ### Phone app
 
+- **Lawnchair 16-dev `7405417`** (nightly of 2026-12-21, 75 upstream commits on from `c4fe52d`):
+  upstream's fixes (folder drop and empty-preview crashes, widgets, the all-apps search keyboard,
+  dock spacing, an ANR on popup restore) and its new options (folder cover mode, folder animation
+  speed, single-app folders in the drawer), which `homalawn prefs` now lists.
 - **The gallery from the computer** (patch 0041). `homalawn gallery put FILE` and MCP
   `phone_gallery_put` save a picture or video in the phone's gallery without opening any app, for
   example a cover to pick inside an app; `gallery delete` / `phone_gallery_delete` remove it again

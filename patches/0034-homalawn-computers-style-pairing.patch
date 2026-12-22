@@ -1,4 +1,4 @@
-From 6dcd6ae5521a5f1df0b8630d73bab2f722b26623 Mon Sep 17 00:00:00 2001
+From 5c17d657ad94f8255126db640ec35b94a5b68547 Mon Sep 17 00:00:00 2001
 From: g00rek <76205606+g00rek@users.noreply.github.com>
 Date: Thu, 12 Nov 2026 00:36:44 +0100
 Subject: [PATCH] Homa Lawn: Computers only computers, Wallpaper & style with
@@ -17,10 +17,10 @@ Subject: [PATCH] Homa Lawn: Computers only computers, Wallpaper & style with
  create mode 100644 lawnchair/src/app/lawnchair/omalawn/HomaLawnUi.kt
 
 diff --git a/lawnchair/AndroidManifest.xml b/lawnchair/AndroidManifest.xml
-index 9629b3c253..ef2d801572 100644
+index dd2f093c35..1ec83294b0 100644
 --- a/lawnchair/AndroidManifest.xml
 +++ b/lawnchair/AndroidManifest.xml
-@@ -247,7 +247,7 @@
+@@ -251,7 +251,7 @@
              android:excludeFromRecents="true"
              android:noHistory="true"
              android:taskAffinity=""

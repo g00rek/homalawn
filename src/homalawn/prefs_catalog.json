@@ -31,6 +31,10 @@
   "store": "datastore",
   "type": "bool"
  },
+ "always_use_default_home_page": {
+  "store": "datastore",
+  "type": "bool"
+ },
  "app_drawer_bg_color": {
   "store": "datastore",
   "type": "string"
@@ -182,6 +186,10 @@
  "enable_wallpaper_depth_effect": {
   "store": "datastore",
   "type": "bool"
+ },
+ "folder_animation_speed": {
+  "store": "datastore",
+  "type": "string"
  },
  "folder_background_opacity": {
   "store": "datastore",
@@ -395,6 +403,10 @@
   "store": "shared",
   "type": "bool"
  },
+ "pref_hideSingleAppFolders": {
+  "store": "shared",
+  "type": "bool"
+ },
  "pref_hideVersionInfo": {
   "store": "shared",
   "type": "bool"
@@ -478,6 +490,10 @@
  "pref_panToMoveSensitivity": {
   "store": "shared",
   "type": "float"
+ },
+ "pref_prioritizeThemedIconSource": {
+  "store": "shared",
+  "type": "bool"
  },
  "pref_pseudonymVersion": {
   "store": "shared",

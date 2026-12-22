@@ -1,4 +1,4 @@
-From 0553725c07bd5d596fa57669c6c4d22e136c9194 Mon Sep 17 00:00:00 2001
+From e9a14f3590d1f5f03fb47559772d4118a49d1d14 Mon Sep 17 00:00:00 2001
 From: omalawn <omalawn@local>
 Date: Fri, 2 Oct 2026 09:55:46 +0200
 Subject: [PATCH] omalawn control provider
@@ -12,10 +12,10 @@ Subject: [PATCH] omalawn control provider
  create mode 100644 lawnchair/src/app/lawnchair/omalawn/OmalawnControlProvider.kt
 
 diff --git a/lawnchair/AndroidManifest.xml b/lawnchair/AndroidManifest.xml
-index be6d5d96d3..4b00c3eff8 100644
+index 75e363c86c..268d9ff8c8 100644
 --- a/lawnchair/AndroidManifest.xml
 +++ b/lawnchair/AndroidManifest.xml
-@@ -165,6 +165,11 @@
+@@ -169,6 +169,11 @@
                  android:resource="@xml/provider_paths" />
          </provider>
  

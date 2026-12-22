@@ -1,4 +1,4 @@
-From f02d92d11d426b53b69a63c425de85390ba8ea71 Mon Sep 17 00:00:00 2001
+From 90f8e70d0432bcf4e360d4abd65643d87fdd8041 Mon Sep 17 00:00:00 2001
 From: g00rek <76205606+g00rek@users.noreply.github.com>
 Date: Wed, 18 Nov 2026 16:11:19 +0100
 Subject: [PATCH] Homa Lawn: Local network, the permission Android 17 needs for
@@ -34,7 +34,7 @@ classpath and lacks ACCESS_LOCAL_NETWORK and CINNAMON_BUN.
  create mode 100644 lawnchair/src/app/lawnchair/omalawn/link/LocalNetwork.kt
 
 diff --git a/lawnchair/AndroidManifest.xml b/lawnchair/AndroidManifest.xml
-index ef2d801572..dbc7820916 100644
+index 1ec83294b0..cbff67fbfa 100644
 --- a/lawnchair/AndroidManifest.xml
 +++ b/lawnchair/AndroidManifest.xml
 @@ -25,6 +25,8 @@
@@ -46,7 +46,7 @@ index ef2d801572..dbc7820916 100644
      <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
      <!-- the pairing confirmation screen hides other apps' overlays while it shows (12+) -->
      <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
-@@ -229,6 +231,15 @@
+@@ -233,6 +235,15 @@
              android:taskAffinity=""
              android:theme="@android:style/Theme.Translucent.NoTitleBar" />
  

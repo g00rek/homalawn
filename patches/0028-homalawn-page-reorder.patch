@@ -1,4 +1,4 @@
-From 03faef200d36ef19d392da5c0c9898c1619f663c Mon Sep 17 00:00:00 2001
+From f06e0a08e9b99ed83faac2c86c48376c488dd449 Mon Sep 17 00:00:00 2001
 From: homar <homar@local>
 Date: Mon, 19 Oct 2026 17:07:20 +0200
 Subject: [PATCH] homalawn page reorder: edit-mode page reorder moves pages,
@@ -165,7 +165,7 @@ index db1bebcc0e..a42cad6007 100644
              android:paddingStart="12dp"
              android:paddingEnd="12dp"
 diff --git a/lawnchair/res/values/dimens.xml b/lawnchair/res/values/dimens.xml
-index 49de50a614..4d1a07ac03 100644
+index 6ecef0af6c..d8ced93572 100644
 --- a/lawnchair/res/values/dimens.xml
 +++ b/lawnchair/res/values/dimens.xml
 @@ -29,7 +29,9 @@
@@ -339,7 +339,7 @@ index 2a1f23ff1e..b883cb951a 100644
      )
  }
 diff --git a/src/com/android/launcher3/Workspace.java b/src/com/android/launcher3/Workspace.java
-index 1c885932c2..ad40980e6e 100644
+index bdbfea61e1..1d12f32aa9 100644
 --- a/src/com/android/launcher3/Workspace.java
 +++ b/src/com/android/launcher3/Workspace.java
 @@ -62,7 +62,6 @@ import android.os.Parcelable;
@@ -350,7 +350,7 @@ index 1c885932c2..ad40980e6e 100644
  import android.view.HapticFeedbackConstants;
  import android.view.Gravity;
  import android.view.LayoutInflater;
-@@ -258,7 +257,6 @@ public class Workspace<T extends View & PageIndicator> extends PagedView<T>
+@@ -252,7 +251,6 @@ public class Workspace<T extends View & PageIndicator> extends PagedView<T>
  
      private boolean mStripScreensOnPageStopMoving = false;
  
@@ -358,7 +358,7 @@ index 1c885932c2..ad40980e6e 100644
      public boolean mHasOnLayoutBeenCalled = false;
  
      private boolean mWorkspaceFadeInAdjacentScreens;
-@@ -1109,10 +1107,6 @@ public class Workspace<T extends View & PageIndicator> extends PagedView<T>
+@@ -1106,10 +1104,6 @@ public class Workspace<T extends View & PageIndicator> extends PagedView<T>
              return;
          }
  
@@ -369,7 +369,7 @@ index 1c885932c2..ad40980e6e 100644
          if (mLauncher.isInState(EDIT_MODE)) {
              return;
          }
-@@ -3465,15 +3459,10 @@ public class Workspace<T extends View & PageIndicator> extends PagedView<T>
+@@ -3473,15 +3467,10 @@ public class Workspace<T extends View & PageIndicator> extends PagedView<T>
          }
          int defaultPage = getDefaultPage();
          int defaultScreenId = getScreenIdForPageIndex(defaultPage);
@@ -389,7 +389,7 @@ index 1c885932c2..ad40980e6e 100644
          for (int i = 0; i < panelCount; i++) {
              int fromIndex = fromStart + i;
              int targetIndex = targetStart + i;
-@@ -3483,12 +3472,7 @@ public class Workspace<T extends View & PageIndicator> extends PagedView<T>
+@@ -3491,12 +3480,7 @@ public class Workspace<T extends View & PageIndicator> extends PagedView<T>
              mScreenOrder.set(targetIndex, fromScreenId);
          }
          applyScreenOrderToChildViews();
@@ -403,7 +403,7 @@ index 1c885932c2..ad40980e6e 100644
          int remappedDefaultPage = mScreenOrder.indexOf(defaultScreenId);
          if (remappedDefaultPage >= 0 && remappedDefaultPage != defaultPage) {
              setDefaultPage(remappedDefaultPage);
-@@ -3605,10 +3589,6 @@ public class Workspace<T extends View & PageIndicator> extends PagedView<T>
+@@ -3613,10 +3597,6 @@ public class Workspace<T extends View & PageIndicator> extends PagedView<T>
          return persistedScreenIds.contains(screenId) && !isExtraEmptyScreen;
      }
  
@@ -414,7 +414,7 @@ index 1c885932c2..ad40980e6e 100644
      private void persistCurrentScreenOrderSync() {
          if (mLauncher.isWorkspaceLoading()) {
              return;
-@@ -3653,21 +3633,6 @@ public class Workspace<T extends View & PageIndicator> extends PagedView<T>
+@@ -3661,21 +3641,6 @@ public class Workspace<T extends View & PageIndicator> extends PagedView<T>
          applyScreenOrderToChildViews();
      }
  

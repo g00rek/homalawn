@@ -1,4 +1,4 @@
-From a52bc3b1bef814c77b86b7f802129c75de61296a Mon Sep 17 00:00:00 2001
+From 23062a77deb8d57fe19cf10d1608648087c95777 Mon Sep 17 00:00:00 2001
 From: omalawn <omalawn@local>
 Date: Fri, 16 Oct 2026 13:07:45 +0200
 Subject: [PATCH] omalawn: deferred update after a restart prepares its session
@@ -16,7 +16,7 @@ notification action by its current label, "Set as home".
  3 files changed, 21 insertions(+), 11 deletions(-)
 
 diff --git a/lawnchair/src/app/lawnchair/LawnchairLauncher.kt b/lawnchair/src/app/lawnchair/LawnchairLauncher.kt
-index bab4dc1b2a..c61faa16db 100644
+index 85b2bbee04..7c87f3a435 100644
 --- a/lawnchair/src/app/lawnchair/LawnchairLauncher.kt
 +++ b/lawnchair/src/app/lawnchair/LawnchairLauncher.kt
 @@ -161,7 +161,7 @@ class LawnchairLauncher : QuickstepLauncher() {

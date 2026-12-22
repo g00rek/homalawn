@@ -1,4 +1,4 @@
-From b063f416e1b8234e7199445bc237a13b646a0d00 Mon Sep 17 00:00:00 2001
+From 6db7fb46e4a6bcfcfa170901f577c02e19b3ac07 Mon Sep 17 00:00:00 2001
 From: omalawn <omalawn@local>
 Date: Fri, 2 Oct 2026 12:13:59 +0200
 Subject: [PATCH] omalawn in-process layout export/import

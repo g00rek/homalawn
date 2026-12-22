@@ -1,4 +1,4 @@
-From be57b3d62fad3d11c715715a872529652286b7b4 Mon Sep 17 00:00:00 2001
+From eecfa5c833d9316fb2142bff40c926b8693f6f95 Mon Sep 17 00:00:00 2001
 From: homar <homar@local>
 Date: Fri, 16 Oct 2026 13:07:45 +0200
 Subject: [PATCH] homar app name: the launcher label and the app name in
@@ -11,7 +11,7 @@ app's own id, signing and version come from patch 0019 (homalawn.gradle).
  1 file changed, 2 insertions(+), 2 deletions(-)
 
 diff --git a/build.gradle b/build.gradle
-index d0421b51be..b8840a3d7a 100644
+index 7682c2d87f..3d8382f60c 100644
 --- a/build.gradle
 +++ b/build.gradle
 @@ -227,7 +227,7 @@ android {

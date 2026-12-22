@@ -1,4 +1,4 @@
-From 7f69a990b22577c583694c43deea381273851225 Mon Sep 17 00:00:00 2001
+From b7cfa2d93d84ec298411b705eb23e373c1f7b01f Mon Sep 17 00:00:00 2001
 From: homar <homar@local>
 Date: Sat, 17 Oct 2026 21:18:42 +0200
 Subject: [PATCH] homalawn icon tint: themed icons follow colour changes;
@@ -45,7 +45,7 @@ index 570a6c2348..1879b75042 100644
                  intArrayOf(
                      ColorTokens.Accent2_800.resolveColor(it),
 diff --git a/lawnchair/src/app/lawnchair/icons/LawnchairThemeManager.kt b/lawnchair/src/app/lawnchair/icons/LawnchairThemeManager.kt
-index 09724cab07..e1be92b229 100644
+index 93831977d8..fab54d8669 100644
 --- a/lawnchair/src/app/lawnchair/icons/LawnchairThemeManager.kt
 +++ b/lawnchair/src/app/lawnchair/icons/LawnchairThemeManager.kt
 @@ -4,6 +4,7 @@ import android.content.Context
@@ -56,7 +56,7 @@ index 09724cab07..e1be92b229 100644
  import app.lawnchair.preferences.PreferenceChangeListener
  import app.lawnchair.preferences.PreferenceManager
  import app.lawnchair.preferences2.PreferenceManager2
-@@ -106,6 +107,8 @@ constructor(
+@@ -107,6 +108,8 @@ constructor(
          displayController.addChangeListener(displayInfoChangeListener)
  
          statePrefs1.forEach { it.addListener(prefListener) }
@@ -65,7 +65,7 @@ index 09724cab07..e1be92b229 100644
  
          lifecycle.addCloseable {
              colorSchemeChangeListener.destroy()
-@@ -156,7 +159,7 @@ constructor(
+@@ -157,7 +160,7 @@ constructor(
              } else {
                  ""
              }

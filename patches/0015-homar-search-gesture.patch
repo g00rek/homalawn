@@ -1,4 +1,4 @@
-From c6b8357186a21affb46f74d46b6045ae2188d877 Mon Sep 17 00:00:00 2001
+From 16fb08bf9551bbae08f7d72207db80fffe20b4b7 Mon Sep 17 00:00:00 2001
 From: homar <homar@local>
 Date: Thu, 15 Oct 2026 07:58:01 +0200
 Subject: [PATCH] homar search gesture: app search with the keyboard at once
@@ -56,10 +56,10 @@ index 0000000000..a245a80481
 +    <string name="homar_gesture_search">Search (instant)</string>
 +</resources>
 diff --git a/lawnchair/src/app/lawnchair/LawnchairLauncher.kt b/lawnchair/src/app/lawnchair/LawnchairLauncher.kt
-index c61faa16db..4d4fa2b9b4 100644
+index 7c87f3a435..ffe068c9e3 100644
 --- a/lawnchair/src/app/lawnchair/LawnchairLauncher.kt
 +++ b/lawnchair/src/app/lawnchair/LawnchairLauncher.kt
-@@ -301,6 +301,7 @@ class LawnchairLauncher : QuickstepLauncher() {
+@@ -303,6 +303,7 @@ class LawnchairLauncher : QuickstepLauncher() {
      }
  
      override fun onStateBack() {
@@ -68,10 +68,10 @@ index c61faa16db..4d4fa2b9b4 100644
          val isSearching = mAppsView?.isSearching == true || searchInput?.hasFocus() == true
          if (isSearching) {
 diff --git a/lawnchair/src/app/lawnchair/allapps/AllAppsSearchInput.kt b/lawnchair/src/app/lawnchair/allapps/AllAppsSearchInput.kt
-index 8dc6a83204..c7d31f63e4 100644
+index a6f26b57e1..db39e794d3 100644
 --- a/lawnchair/src/app/lawnchair/allapps/AllAppsSearchInput.kt
 +++ b/lawnchair/src/app/lawnchair/allapps/AllAppsSearchInput.kt
-@@ -505,6 +505,8 @@ class AllAppsSearchInput(context: Context, attrs: AttributeSet?) :
+@@ -519,6 +519,8 @@ class AllAppsSearchInput(context: Context, attrs: AttributeSet?) :
          searchQueryBuilder.clear()
          searchQueryBuilder.clearSpans()
          Selection.setSelection(searchQueryBuilder, 0)

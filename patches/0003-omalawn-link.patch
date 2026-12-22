@@ -1,4 +1,4 @@
-From 0d9d5fccc4d31cce5c3833340f9d39869f656dc1 Mon Sep 17 00:00:00 2001
+From 535fe493757592a13081b7eff1b7ec6886923961 Mon Sep 17 00:00:00 2001
 From: omalawn <omalawn@local>
 Date: Fri, 2 Oct 2026 13:17:42 +0200
 Subject: [PATCH] omalawn link: TLS server, foreground service, mDNS
@@ -55,7 +55,7 @@ Claude-Session: https://claude.ai/code/session_01ArQxcgsGx5uG8agkURxU2Z
  create mode 100644 lawnchair/src/app/lawnchair/omalawn/link/Pins.kt
 
 diff --git a/lawnchair/AndroidManifest.xml b/lawnchair/AndroidManifest.xml
-index 4b00c3eff8..8317c106cc 100644
+index 268d9ff8c8..59ae1f80d2 100644
 --- a/lawnchair/AndroidManifest.xml
 +++ b/lawnchair/AndroidManifest.xml
 @@ -23,6 +23,13 @@
@@ -72,7 +72,7 @@ index 4b00c3eff8..8317c106cc 100644
      <uses-permission android:name="com.google.android.apps.nexuslauncher.permission.QSB" />
      <uses-permission android:name="com.kieronquinn.app.smartspacer.permission.ACCESS_SMARTSPACER"/>
      <uses-permission android:name="android.permission.READ_CONTACTS" />
-@@ -170,6 +177,31 @@
+@@ -174,6 +181,31 @@
              android:authorities="${applicationId}.omalawn"
              android:exported="true" />
  
@@ -2159,7 +2159,7 @@ index 0000000000..942040ed50
 +zone
 +zoo
 diff --git a/lawnchair/src/app/lawnchair/LawnchairApp.kt b/lawnchair/src/app/lawnchair/LawnchairApp.kt
-index 8aa0a0de86..b8d00cceff 100644
+index 151e2216d0..44413c19de 100644
 --- a/lawnchair/src/app/lawnchair/LawnchairApp.kt
 +++ b/lawnchair/src/app/lawnchair/LawnchairApp.kt
 @@ -70,6 +70,15 @@ class LawnchairApp : LauncherApplication() {
@@ -2176,24 +2176,24 @@ index 8aa0a0de86..b8d00cceff 100644
 +    }
 +
      override fun onCreate() {
-         super.onCreate()
-         instance = this
-@@ -79,6 +88,10 @@ class LawnchairApp : LauncherApplication() {
-         // Framework crash workaround on Android 15 and below, see DecorReattachGuard.
+         // A restored backup is moved into place before super.onCreate() starts loading the
+         // launcher's settings and databases (see LawnchairBackup.restore).
+@@ -84,6 +93,10 @@ class LawnchairApp : LauncherApplication() {
          DecorReattachGuard.install(this)
          scheduleBaselineProfileInstall()
+         if (isMainProcess) LawnchairBackup.finishPendingRestore(this)
 +        // Homa Lawn link: main process only (the :bugReport process runs this too). Android may
 +        // refuse the start while the launcher is in the background; LawnchairLauncher.onResume,
 +        // the boot receiver and START_STICKY cover that.
 +        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || android.app.Application.getProcessName() == packageName) app.lawnchair.omalawn.link.LinkService.start(this)
      }
  
-     /**
+     private fun isMainProcess(): Boolean = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
 diff --git a/lawnchair/src/app/lawnchair/LawnchairLauncher.kt b/lawnchair/src/app/lawnchair/LawnchairLauncher.kt
-index f415675229..41533fb5aa 100644
+index eb3e3810dc..f4d6b7a2dd 100644
 --- a/lawnchair/src/app/lawnchair/LawnchairLauncher.kt
 +++ b/lawnchair/src/app/lawnchair/LawnchairLauncher.kt
-@@ -471,6 +471,12 @@ class LawnchairLauncher : QuickstepLauncher() {
+@@ -473,6 +473,12 @@ class LawnchairLauncher : QuickstepLauncher() {
          super.onResume()
          restartIfPending()
          refreshPredictionContainersFromModel()
@@ -2206,7 +2206,7 @@ index f415675229..41533fb5aa 100644
  
          dragLayer.viewTreeObserver.addOnDrawListener(
              object : ViewTreeObserver.OnDrawListener {
-@@ -497,6 +503,11 @@ class LawnchairLauncher : QuickstepLauncher() {
+@@ -499,6 +505,11 @@ class LawnchairLauncher : QuickstepLauncher() {
          refreshPredictionContainersFromModel()
      }
  

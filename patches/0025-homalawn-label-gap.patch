@@ -1,4 +1,4 @@
-From 937eb1ed5784019f82c3cae44d744252e0e3afad Mon Sep 17 00:00:00 2001
+From ad51ca212a57a8506394fa8e9ff487ba9cd0c02e Mon Sep 17 00:00:00 2001
 From: homar <homar@local>
 Date: Sat, 17 Oct 2026 23:08:06 +0200
 Subject: [PATCH] homalawn label gap: the visible gap from the icon's shape to
@@ -316,7 +316,7 @@ index 5fedc5f740..2433b9ed74 100644
      }
  }
 diff --git a/src/com/android/launcher3/DeviceProfile.java b/src/com/android/launcher3/DeviceProfile.java
-index 8cbf59f827..eb949340be 100644
+index daf0c0b081..f1b7a19e5a 100644
 --- a/src/com/android/launcher3/DeviceProfile.java
 +++ b/src/com/android/launcher3/DeviceProfile.java
 @@ -183,6 +183,8 @@ public class DeviceProfile {
@@ -364,7 +364,7 @@ index 8cbf59f827..eb949340be 100644
      }
  
      private int getNormalizedFolderChildDrawablePaddingPx(int textHeight) {
-@@ -1358,9 +1378,6 @@ public class DeviceProfile {
+@@ -1363,9 +1383,6 @@ public class DeviceProfile {
                  cellHeightPx -= (iconDrawablePaddingPx - cellPaddingY);
                  iconDrawablePaddingPx = cellPaddingY;
              }
