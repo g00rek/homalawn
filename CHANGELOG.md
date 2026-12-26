@@ -12,6 +12,9 @@ numbered by build (`build-<N>`); each desktop release names the phone build it w
   upstream's fixes (folder drop and empty-preview crashes, widgets, the all-apps search keyboard,
   dock spacing, an ANR on popup restore) and its new options (folder cover mode, folder animation
   speed, single-app folders in the drawer), which `homalawn prefs` now lists.
+- **A choice list shows the choice before it closes** (patch 0042). In every list setting and
+  gesture the tapped row turns selected and the sheet closes a quarter second later; with the
+  phone's animations off the sheet used to vanish in the same tap, so nothing showed the choice.
 - **The gallery from the computer** (patch 0041). `homalawn gallery put FILE` and MCP
   `phone_gallery_put` save a picture or video in the phone's gallery without opening any app, for
   example a cover to pick inside an app; `gallery delete` / `phone_gallery_delete` remove it again

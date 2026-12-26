@@ -1,0 +1,126 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: g00rek <76205606+g00rek@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 09:50:00 +0100
+Subject: [PATCH] Homa Lawn: a choice list shows the tapped choice before it
+ closes (patch 0042)
+
+Choice lists in a bottom sheet (every list setting and every gesture) closed in the same tap, so
+with the phone's animations off the sheet vanished before the radio button moved and nothing showed
+that the choice was taken. The tapped row now turns selected at once and the sheet closes 250 ms
+later (omalawn/SheetPick.kt).
+---
+diff --git i/lawnchair/src/app/lawnchair/omalawn/SheetPick.kt w/lawnchair/src/app/lawnchair/omalawn/SheetPick.kt
+new file mode 100644
+index 0000000000..631ce8f6f7
+--- /dev/null
++++ w/lawnchair/src/app/lawnchair/omalawn/SheetPick.kt
+@@ -0,0 +1,22 @@
++package app.lawnchair.omalawn
++
++import kotlinx.coroutines.CoroutineScope
++import kotlinx.coroutines.delay
++import kotlinx.coroutines.launch
++
++/**
++ * Homa Lawn: a choice list in a bottom sheet first shows the tapped row as selected, then closes.
++ * Lawnchair closed the sheet in the same tap, so with the phone's animations off the sheet vanished
++ * before the radio button changed and nothing showed that the choice was taken. The pause is a
++ * coroutine delay, so it holds with the animator scale at 0 too.
++ */
++object SheetPick {
++    const val SHOW_MS = 250L
++
++    fun closeSoon(scope: CoroutineScope, close: () -> Unit) {
++        scope.launch {
++            delay(SHOW_MS)
++            close()
++        }
++    }
++}
+diff --git i/lawnchair/src/app/lawnchair/ui/preferences/components/GestureHandlerPreference.kt w/lawnchair/src/app/lawnchair/ui/preferences/components/GestureHandlerPreference.kt
+index 3b8a721e3c..5ed0f7cf89 100644
+--- i/lawnchair/src/app/lawnchair/ui/preferences/components/GestureHandlerPreference.kt
++++ w/lawnchair/src/app/lawnchair/ui/preferences/components/GestureHandlerPreference.kt
+@@ -16,9 +16,11 @@ import androidx.compose.material3.RadioButton
+ import androidx.compose.material3.Text
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
+ import androidx.compose.runtime.produceState
+ import androidx.compose.runtime.remember
+ import androidx.compose.runtime.rememberCoroutineScope
++import androidx.compose.runtime.setValue
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.graphics.Color
+ import androidx.compose.ui.platform.LocalContext
+@@ -84,18 +86,23 @@ fun GestureHandlerPreference(
+                         }
+                     },
+                 ) {
++                    val sheetScope = rememberCoroutineScope()
++                    var picked by remember { mutableStateOf<Class<*>>(currentConfig::class.java) } // Homa Lawn: show the pick, then close (omalawn/SheetPick.kt)
+                     LazyColumn {
+                         itemsIndexed(newOptions) { index, option ->
+                             if (index > 0) {
+                                 PreferenceDivider(startIndent = 40.dp)
+                             }
+-                            val selected = currentConfig::class.java == option.configClass
++                            val selected = picked == option.configClass
+                             PreferenceTemplate(
+                                 title = { Text(option.getLabel(context)) },
+                                 onClick = {
+-                                    bottomSheetHandler.hide()
++                                    picked = option.configClass
+                                     mMSDLPlayerWrapper.playToken(MSDLToken.TAP_LOW_EMPHASIS)
+-                                    onSelect(option)
++                                    app.lawnchair.omalawn.SheetPick.closeSoon(sheetScope) {
++                                        onSelect(option)
++                                        bottomSheetHandler.hide()
++                                    }
+                                 },
+                                 startWidget = {
+                                     RadioButton(
+diff --git i/lawnchair/src/app/lawnchair/ui/preferences/components/controls/ListPreference.kt w/lawnchair/src/app/lawnchair/ui/preferences/components/controls/ListPreference.kt
+index e3ace038ac..ebbbef4f7c 100644
+--- i/lawnchair/src/app/lawnchair/ui/preferences/components/controls/ListPreference.kt
++++ w/lawnchair/src/app/lawnchair/ui/preferences/components/controls/ListPreference.kt
+@@ -25,6 +25,11 @@ import androidx.compose.material3.OutlinedButton
+ import androidx.compose.material3.RadioButton
+ import androidx.compose.material3.Text
+ import androidx.compose.runtime.Composable
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.rememberCoroutineScope
++import androidx.compose.runtime.setValue
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.graphics.Color
+ import androidx.compose.ui.platform.LocalContext
+@@ -104,6 +109,8 @@ fun <T> ListPreference(
+                             }
+                         },
+                     ) {
++                        val sheetScope = rememberCoroutineScope()
++                        var picked by remember { mutableStateOf(value) } // Homa Lawn: show the pick, then close (omalawn/SheetPick.kt)
+                         LazyColumn {
+                             itemsIndexed(entries) { index, item ->
+                                 if (index > 0) {
+@@ -115,13 +122,14 @@ fun <T> ListPreference(
+                                     onClick = {
+                                         mMSDLPlayerWrapper.playToken(MSDLToken.TAP_LOW_EMPHASIS)
+                                         if (item.enabled) {
++                                            picked = item.value
+                                             onValueChange(item.value)
+-                                            bottomSheetHandler.hide()
++                                            app.lawnchair.omalawn.SheetPick.closeSoon(sheetScope) { bottomSheetHandler.hide() }
+                                         }
+                                     },
+                                     startWidget = {
+                                         RadioButton(
+-                                            selected = item.value == value,
++                                            selected = item.value == picked,
+                                             onClick = null,
+                                             enabled = item.enabled,
+                                         )
+-- 
+2.43.0
